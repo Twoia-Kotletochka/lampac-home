@@ -1,5 +1,27 @@
 name: lampac-edge
 services:
+  # Required for .torrent downloads on both LAN and the external domain.
+  # install.sh starts this service even when the optional tunnel is not enabled.
+  torrent-export:
+    image: node:24.21.0-alpine3.24
+    container_name: lampac-torrent-export
+    network_mode: host
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    volumes:
+      - ./torrent-export:/app:ro
+      - ../data/ts:/torrserver:ro
+    command: ["node", "/app/server.cjs"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9120/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   # Слой авторизации: логин/пароль для входа снаружи
   auth:
     image: caddy:2-alpine
@@ -26,6 +48,6 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       # токен лежит в .env, а не в командной строке — иначе он виден в docker inspect и ps
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     depends_on:
       - auth

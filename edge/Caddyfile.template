@@ -61,17 +61,61 @@
 		# дописывается здесь — в коде страницы его нет. Сам /openin под паролем,
 		# поэтому сгенерировать плейлист может только вошедший.
 		handle /openin {
-			header Content-Type "audio/x-mpegurl; charset=utf-8"
+			header Content-Type "application/octet-stream"
 			header Content-Disposition "attachment; filename=\"lampa.m3u\""
+			header Cache-Control "no-store"
 			respond `#EXTM3U
 #EXTINF:-1,{http.request.uri.query.title}
 {http.request.uri.query.u}&tskey=__STREAMKEY__
 ` 200
 		}
 
+		# Stream the full selected movie without buffering it in browser memory.
+		# Basic Auth above applies; only a hash and file index are accepted.
+		@filmDownload {
+			path /film-download/*
+			method GET HEAD
+			expression `{http.request.uri.query.hash}.matches('^[a-fA-F0-9]{40}$') && {http.request.uri.query.index}.matches('^[1-9][0-9]{0,8}$')`
+		}
+		handle @filmDownload {
+			reverse_proxy 127.0.0.1:9118 {
+				rewrite /ts/stream/video?link={http.request.uri.query.hash}&index={http.request.uri.query.index}&play
+				header_up xscheme https
+				header_up xhost {host}
+				flush_interval -1
+				@file status 200 206
+				handle_response @file {
+					header {
+						Content-Type "application/octet-stream"
+						Content-Disposition "attachment"
+						Cache-Control "no-store"
+						defer
+					}
+					copy_response
+				}
+			}
+		}
+		handle /film-download/* {
+			respond "Invalid torrent hash or file index" 400
+		}
+
+		# Real .torrent metadata. A stream token must never authorize export.
+		@torrentDownload {
+			path /torrent-download/*
+			method GET HEAD
+			expression `{http.request.uri.query.hash}.matches('^[a-fA-F0-9]{40}$')`
+		}
+		handle @torrentDownload {
+			reverse_proxy 127.0.0.1:9120
+		}
+		handle /torrent-download/* {
+			respond "Invalid torrent hash" 400
+		}
+
 		handle /ts.js {
 			root * /srv/static
 			header Content-Type "application/javascript; charset=utf-8"
+			header Cache-Control "no-store"
 			file_server
 		}
 

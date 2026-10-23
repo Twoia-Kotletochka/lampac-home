@@ -3,6 +3,13 @@ lampac-docker/config/passwd
 lampac-docker/database/
 lampac-docker/uatv-refresh.log
 storage/
+/cache/
+/data/
+/.env
+*.bak
+*.tar
+*.tar.gz
+*.zip
 lampac-image.tar
 lampac-image.tar.gz
 *.log

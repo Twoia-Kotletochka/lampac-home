@@ -1,0 +1,12 @@
+{
+  "snapshot_date": "2026-10-23",
+  "lampac_version": "1.37.7",
+  "lampac_source_revision": "7054472bd3a1f219a0b75232db42f16cf9ee07c7",
+  "images": {
+    "lampac": "ghcr.io/lampac-nextgen/lampac@sha256:c15422033c629513a8f01238762c51fb48e9ccb873e9b77a6b3062e6ce681f03",
+    "torrent-export": "node@sha256:be80f76cf40ec8e42b9bec49f60a55e0660f30af58d3e5a25530785b30ea67e2",
+    "auth": "caddy@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e",
+    "tunnel": "cloudflare/cloudflared@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
+  },
+  "notes": "Image identifiers only; no credentials, databases or image tarballs. Lampa Web and TorrServer can update independently according to application settings."
+}

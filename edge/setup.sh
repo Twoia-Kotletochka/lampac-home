@@ -60,7 +60,7 @@ if grep -qE '^TUNNEL_TOKEN=.+' .env; then
   docker compose up -d
 else
   echo "-> Токена пока нет, поднимаю только слой авторизации."
-  docker compose up -d auth
+  docker compose up -d torrent-export auth
 fi
 
 cat <<TXT

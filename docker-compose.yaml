@@ -2,7 +2,8 @@ name: lampac
 
 services:
   lampac:
-    image: ghcr.io/lampac-nextgen/lampac
+    # Default to the running backup version; override LAMPAC_IMAGE for upgrades.
+    image: ${LAMPAC_IMAGE:-ghcr.io/lampac-nextgen/lampac@sha256:c15422033c629513a8f01238762c51fb48e9ccb873e9b77a6b3062e6ce681f03}
     container_name: lampac
     network_mode: host
     dns:
@@ -45,6 +46,9 @@ services:
       - ./lampac-docker/plugins/lampainit.js:/lampac/module/LampaWeb/plugins/lampainit.js
       # правленый on.js: inline-разблокировка демо-режима + парсер (магазинная сборка)
       - ./lampac-docker/plugins/on.js:/lampac/module/LampaWeb/plugins/on.js
+      # One torrent menu for both the domain and the local web interface.
+      - ./edge/static/ts.js:/lampac/wwwroot/torrent-actions.js:ro
+      - ./lampac-docker/modules/TorrentActions:/lampac/module/TorrentActions:ro
       - ./lampac-docker/database:/lampac/database
       - ./cache:/lampac/cache
       - ./data/ts:/lampac/data/ts

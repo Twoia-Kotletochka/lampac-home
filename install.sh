@@ -12,6 +12,10 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
+# Keep the pinned backup image by default. For an old offline archive containing
+# only the :latest tag, use LAMPAC_IMAGE=ghcr.io/lampac-nextgen/lampac ./install.sh.
+mkdir -p lampac-docker/config
+
 # 1. Docker-образ: из архива (самодостаточно) или из реестра ghcr.io
 if [ -f lampac-image.tar ]; then
   echo "-> Загружаю Docker-образ из архива..."
@@ -39,9 +43,29 @@ fi
 # 3. Каталоги данных
 mkdir -p cache data/ts data/dlna lampac-docker/database
 
+# The running image writes as UID/GID 1000. Root-created bind mounts otherwise
+# cause SQLite Error 14 and denied access to TorrServer settings at first boot.
+if [ "$(id -u)" != 1000 ]; then
+  if [ "$(id -u)" = 0 ]; then
+    OWNER_CMD=(chown)
+  elif command -v sudo >/dev/null 2>&1; then
+    OWNER_CMD=(sudo chown)
+  else
+    echo "!! Нужны права sudo для каталогов UID/GID 1000. Повторите установку с sudo." >&2
+    exit 1
+  fi
+  "${OWNER_CMD[@]}" -R 1000:1000 cache data/ts data/dlna lampac-docker/database
+  "${OWNER_CMD[@]}" 1000:1000 lampac-docker/config/passwd
+fi
+
 # 4. Запуск
 echo "-> Запускаю контейнер..."
 docker compose up -d
+
+# This is needed locally too. Do not start auth/tunnel or require external
+# credentials unless the operator explicitly runs edge/setup.sh.
+echo "-> Запускаю сервис выгрузки .torrent..."
+docker compose -f edge/docker-compose.yaml up -d torrent-export
 
 # 5. (опц.) авто-обновление украинского IPTV-плейлиста раз в сутки
 if command -v crontab >/dev/null 2>&1 && [ -f lampac-docker/refresh_uatv.sh ]; then
