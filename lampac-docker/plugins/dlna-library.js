@@ -114,6 +114,7 @@
       var managers_timer;
       var titleRequests = [];
       var titleGeneration = 0;
+      var directoryFiles = [];
       var media_formats = ['asf', 'wmv', 'divx', 'avi', 'mp4', 'm4v', 'mov', '3gp', '3g2', 'mkv', 'trp', 'tp', 'mts', 'mpg', 'mpeg', 'dat', 'vob', 'rm', 'rmvb', 'm2ts', 'ts', 'aac', 'flac', 'mpga', 'mpega', 'mp2', 'm4a', 'oga', 'ogg', 'spx', 'weba', 'wav', 'dif', 'dv', 'fli', 'mpe', 'mpv', 'm4s', 'ogv', 'qt'];
       var icon_back = "<svg width=\"27\" height=\"27\" viewBox=\"0 0 27 27\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">\n        <path d=\"M0.772278 13.4178L13.2417 6.21863V20.617L0.772278 13.4178Z\" fill=\"white\"/>\n        <rect x=\"13.2416\" y=\"10.0508\" width=\"12.6296\" height=\"6.73407\" fill=\"white\"/>\n    </svg>";
       var icon_folder = "<svg width=\"43\" height=\"43\" viewBox=\"0 0 43 43\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">\n        <rect x=\"6.10352e-05\" y=\"5.39496\" width=\"42.7872\" height=\"31.9492\" rx=\"4\" fill=\"white\"/>\n        <rect x=\"2.89471\" y=\"2.18591\" width=\"36.9979\" height=\"27.6263\" rx=\"4\" fill=\"white\" fill-opacity=\"0.45\"/>\n        <path d=\"M7.5722 2.18591H35.2151C34.5457 0.913208 33.2105 0.0453491 31.6727 0.0453491H11.1147C9.57678 0.0453491 8.24164 0.913208 7.5722 2.18591Z\" fill=\"white\" fill-opacity=\"0.24\"/>\n    </svg>";
@@ -173,7 +174,19 @@
         Lampa.Noty.show('Откройте lampa.m3u в VLC или другом плеере', { time: 6500 });
       }
 
-      function playFile(element, video) {
+      function fileVideo(element) {
+        return {
+          title: safeTitle(element.display_title || element.name),
+          lampac_dlna_path: element.path,
+          url: account(element.uri),
+          subtitles: Array.isArray(element.subtitles) ? element.subtitles.map(function (subtitle) {
+            return Object.assign({}, subtitle, { url: account(subtitle.url) });
+          }) : element.subtitles,
+          timeline: element.lampac_timeline || Lampa.Timeline.view(Lampa.Utils.hash(element.name))
+        };
+      }
+
+      function playFile(element, video, files) {
         function prepareBrowserPlayer() {
           var player = Lampa.PlayerVideo;
           if (!player || !player.url || player.__lampacDlnaDirect) return;
@@ -182,7 +195,11 @@
             var data = Lampa.Player.playdata && Lampa.Player.playdata();
             // On old Safari without MSE, skip Lampa's asynchronous Hls.js
             // manifest probe: set the native source inside the user's click.
-            return original.call(this, url, data && data.lampac_dlna_browser && data.hls_type === 'native' ? true : change_quality);
+            var result = original.call(this, url, data && data.lampac_dlna_browser && data.hls_type === 'native' ? true : change_quality);
+            // Lampa creates a new video element when selecting another episode.
+            // Prime that element too, including clicks on its own Next button.
+            if (data && data.lampac_dlna_browser) primeBrowserVideo();
+            return result;
           };
           player.__lampacDlnaDirect = true;
           if (player.listener && player.listener.follow) player.listener.follow('error', function (event) {
@@ -198,7 +215,8 @@
         function primeBrowserVideo() {
           var player = Lampa.PlayerVideo;
           var media = player && player.video && player.video();
-          if (!media || !media.play) return;
+          if (!media || !media.play || media.__lampacDlnaPrimed) return;
+          media.__lampacDlnaPrimed = true;
           media.playsInline = true;
           media.addEventListener('timeupdate', function () {
             var stalled = player.__lampacDlnaStall;
@@ -228,13 +246,29 @@
             container.append(button);
           });
         }
-        function start(playable) {
-          if (playable && playable.lampac_dlna_browser) prepareBrowserPlayer();
-          Lampa.Player.play(playable || video);
-          Lampa.Player.playlist([playable || video]);
+        function start(browser) {
+          var playlist = files && files.length ? files.slice() : [video];
+          if (browser) playlist = playlist.map(function (item) {
+            var playable = Object.assign({}, item);
+            var file = item.lampac_dlna_path || (item === video ? element.path : '');
+            if (/\.(mkv|webm)$/i.test(file || '')) {
+              playable.url = account(window.lampac_dlna_adres + '/browser.m3u8?path=' + encodeURIComponent(file));
+              // Keep the same compatible stream on every episode, not only the first.
+              playable.hls_type = window.Hls && Hls.isSupported() ? 'hlsjs' : 'native';
+              playable.lampac_dlna_browser = true;
+              playable.hls_manifest_timeout = 35000;
+            }
+            return playable;
+          });
+          var index = files && files.length ? files.indexOf(video) : 0;
+          var playable = playlist[index < 0 ? 0 : index];
+          if (browser) prepareBrowserPlayer();
+          Lampa.Player.play(playable);
+          // Use Lampa's own Next/Previous/ended handling and playlist_next setting.
+          Lampa.Player.playlist(playlist);
           // Safari grants audible playback per video element. Request it now,
           // before an asynchronous manifest load loses the user's gesture.
-          if (playable && playable.lampac_dlna_browser) primeBrowserVideo();
+          if (playable.lampac_dlna_browser) primeBrowserVideo();
         }
         if (!browserCanChoose()) { start(); return; }
         function content() { Lampa.Controller.toggle('content'); }
@@ -249,16 +283,7 @@
             if (item.action === 'playlist') savePlaylist(element);
             else if (item.action === 'browser') {
               if (Lampa.Player.runas) Lampa.Player.runas('lampa');
-              var playable = Object.assign({}, video);
-              if (/\.(mkv|webm)$/i.test(element.path || '')) {
-                playable.url = account(window.lampac_dlna_adres + '/browser.m3u8?path=' + encodeURIComponent(element.path));
-                // canPlayType(HLS) does not guarantee random-access VOD seeking.
-                // Prefer MSE on Mac as on Windows; native HLS is a fallback only.
-                playable.hls_type = window.Hls && Hls.isSupported() ? 'hlsjs' : 'native';
-                playable.lampac_dlna_browser = true;
-                playable.hls_manifest_timeout = 35000;
-              }
-              start(playable);
+              start(true);
             }
           },
           onBack: content
@@ -320,6 +345,11 @@
               var labels = element && titleLabels(element, item);
               if (!labels) return;
               element.display_title = labels.player;
+              if (Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.get) {
+                Lampa.PlayerPlaylist.get().forEach(function (queued) {
+                  if (queued.lampac_dlna_path === element.path) queued.title = safeTitle(labels.player);
+                });
+              }
               // Treat embedded tags as text, never as template/HTML markup.
               body.find('.card').filter(function () { return $(this).data('name') === element.name; })
                 .find('.card__title').text(labels.card);
@@ -356,12 +386,16 @@
       };
       this.clear = function () {
         last = false;
+        directoryFiles = [];
         body.empty();
         scroll.reset();
         this.activity.loader(false);
       };
       this.draw = function (data) {
         this.clear();
+        directoryFiles = data.filter(function (element) {
+          return element.type === 'file' && media_formats.indexOf((element.path || '').split('.').pop().toLowerCase()) >= 0;
+        });
         if (path.length > 1) {
           Lampa.Arrays.insert(data, 0, {
             type: 'folder',
@@ -511,6 +545,7 @@
 			// runtime
 			// сколько просмотрел или просто отметку что смотрел
           }
+          element.lampac_timeline = timeline;
           card.on('hover:focus', function () {
             last = card[0];
             scroll.update(card, true);
@@ -530,20 +565,9 @@
               }
               _this3.road();
             } else if (play) {
-              var subtitles = element.subtitles;
-              if (subtitles && Lampa.Arrays.isArray()) {
-                subtitles.forEach(function (s) {
-                  s.url = account(s.url);
-                });
-              }
-              var video = {
-                title: safeTitle(element.display_title || element.name),
-                lampac_dlna_path: element.path,
-                url: account(element.uri),
-                subtitles: subtitles,
-                timeline: timeline
-              };
-              playFile(element, video);
+              var playlist = directoryFiles.map(fileVideo);
+              var video = playlist[directoryFiles.indexOf(element)];
+              playFile(element, video, playlist);
             }
           }).on('hover:long', function () {
             if (!element.back) {
@@ -632,6 +656,7 @@
 						})
                     }
 					else if(a.action == 'delete') {
+                      directoryFiles = directoryFiles.filter(function (file) { return file !== element; });
                       var files = body.find('.card');
                       last = files.eq(files.index(card) - 1)[0];
                       card.remove();
