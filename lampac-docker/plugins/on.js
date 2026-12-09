@@ -54,7 +54,7 @@
             // клиент хранит их у себя и продолжал бы грузить (напр. season-fix ломал
             // разбивку серий по сезонам — во 2-м сезоне показывались серии 1-го)
             var BLACK = [
-                'season-fix.js', 'Shikimori.js',
+                'season-fix.js', 'Shikimori.js', 'ipavlin98.github.io/lmp-plugins/anime-skip.js',
                 'nb557.github.io/plugins/rating.js', 'tvigl.github.io/plugins/rutube.js',
                 'bylampa.github.io/cardify.js', 'bylampa.github.io/seas_and_eps.js',
                 'plugin.rootu.top/tv.js', 'cub.red/plugin/iptv'

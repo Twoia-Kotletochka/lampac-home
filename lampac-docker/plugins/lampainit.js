@@ -48,6 +48,19 @@
   var timer = setInterval(function() {
     if (typeof Lampa !== 'undefined') {
       clearInterval(timer);
+
+      // Remove the retired (404) extension before loading plugins from the
+      // device's saved list. Covers old iPad/TV profiles as well as new installs.
+      try {
+        var retiredAnime = 'ipavlin98.github.io/lmp-plugins/anime-skip.js';
+        var savedPlugins = Lampa.Storage.get('plugins', []);
+        if (Array.isArray(savedPlugins)) Lampa.Storage.set('plugins', savedPlugins.filter(function (plugin) {
+          return String(plugin && plugin.url || plugin).indexOf(retiredAnime) === -1;
+        }));
+        if (Lampa.Plugins && Lampa.Plugins.get && Lampa.Plugins.remove) Lampa.Plugins.get().forEach(function (plugin) {
+          if (String(plugin && plugin.url || plugin).indexOf(retiredAnime) !== -1) Lampa.Plugins.remove(plugin);
+        });
+      } catch (e) {}
 	  
       if (lampainit_invc)
         lampainit_invc.appload();

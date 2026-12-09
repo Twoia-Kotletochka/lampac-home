@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const decodeTorrent = require('./torrent-decode.cjs');
-const base = process.env.LAMPAC_TEST_LAN || 'http://192.168.0.92:9118';
+const base = process.env.LAMPAC_TEST_LAN || 'http://127.0.0.1:9118';
 
 function nativeRequest(url, headers) {
     return new Promise((resolve, reject) => {
@@ -64,7 +64,7 @@ async function main() {
     assert.equal((await fetch(base + '/openin?u=' + encodeURIComponent('https://evil.example/ts/stream/test?link=' + fixture.hash + '&index=2'))).status, 400);
     assert.equal((await fetch(torrentUrl, { method: 'POST' })).status, 405);
     // Undici fetch replaces the Host header; use native HTTP for this check.
-    assert.equal(await nativeRequest(torrentUrl, { Host: 'evil.example', 'X-Forwarded-For': '192.168.0.10' }), 403);
+    assert.equal(await nativeRequest(torrentUrl, { Host: 'evil.example', 'X-Forwarded-For': '192.0.2.30' }), 403);
     assert.equal(await nativeRequest(torrentUrl, { 'X-Forwarded-For': '203.0.113.10' }), 200);
     console.log('PASS: actual LAN bootstrap and shared menu, full video SHA-256, Range, VLC playlist, real .torrent infohash/files/trackers, HEAD, invalid input and Host/forwarded-header safety');
 }

@@ -13,6 +13,14 @@ storage/
 lampac-image.tar
 lampac-image.tar.gz
 *.log
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+*.pcap
+node_modules/
+playwright-report/
 
 # macOS
 .DS_Store
@@ -28,3 +36,21 @@ edge/caddy-config/
 edge/streamkey.txt
 edge/creds-guest.txt
 edge/hash-guest.txt
+
+# Future local variants must not accidentally become a public backup.
+/.env.*
+!/.env.example
+edge/.env.*
+!edge/.env.example
+edge/creds*.txt
+edge/hash*.txt
+lampac-docker/config/passwd*
+!lampac-docker/config/passwd.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+docker-compose.override*.yaml
+docker-compose.override*.yml

@@ -49,7 +49,15 @@ services:
       # One torrent menu for both the domain and the local web interface.
       - ./edge/static/ts.js:/lampac/wwwroot/torrent-actions.js:ro
       - ./lampac-docker/modules/TorrentActions:/lampac/module/TorrentActions:ro
+      - ./lampac-docker/plugins/dlna-library.js:/lampac/module/DLNA/plugin.js:ro
+      - ./lampac-docker/modules/DlnaLibrary/MovieFrames.cs:/lampac/module/DLNA/Services/MovieFrames.cs:ro
+      - ./lampac-docker/modules/DlnaLibrary/MovieMetadata.cs:/lampac/module/DLNA/Services/MovieMetadata.cs:ro
+      - ./lampac-docker/modules/DlnaLibrary/BrowserPlayback.cs:/lampac/module/GStreamer/Services/DlnaPlayback.cs:ro
       - ./lampac-docker/database:/lampac/database
       - ./cache:/lampac/cache
       - ./data/ts:/lampac/data/ts
-      - ./data/dlna:/lampac/data/dlna
+      - type: bind
+        source: ${LAMPAC_DLNA_DIR:-./data/dlna}
+        target: /lampac/data/dlna
+        bind:
+          create_host_path: false

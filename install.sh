@@ -2,7 +2,7 @@
 # Установка self-hosted Lampac NextGen из этого пакета.
 # Требуется: Docker + docker compose (плагин v2). Запускать на Linux-хосте.
 #   ./install.sh
-set -e
+set -euo pipefail
 cd "$(dirname "$0")"
 
 echo "== Lampac self-hosted — установка =="
@@ -11,6 +11,7 @@ if ! command -v docker >/dev/null 2>&1; then
   echo "!! Docker не найден. Установите Docker и повторите." >&2
   exit 1
 fi
+docker compose version >/dev/null 2>&1 || { echo "!! Нужен Docker Compose v2 (docker compose)." >&2; exit 1; }
 
 # Keep the pinned backup image by default. For an old offline archive containing
 # only the :latest tag, use LAMPAC_IMAGE=ghcr.io/lampac-nextgen/lampac ./install.sh.
@@ -54,7 +55,11 @@ if [ "$(id -u)" != 1000 ]; then
     echo "!! Нужны права sudo для каталогов UID/GID 1000. Повторите установку с sudo." >&2
     exit 1
   fi
-  "${OWNER_CMD[@]}" -R 1000:1000 cache data/ts data/dlna lampac-docker/database
+  # Only top-level application directories. Never recursively chown movies or
+  # an external library supplied through LAMPAC_DLNA_DIR.
+  for directory in cache data/ts data/dlna lampac-docker/database; do
+    [ -L "$directory" ] || "${OWNER_CMD[@]}" 1000:1000 "$directory"
+  done
   "${OWNER_CMD[@]}" 1000:1000 lampac-docker/config/passwd
 fi
 
@@ -71,12 +76,12 @@ docker compose -f edge/docker-compose.yaml up -d torrent-export
 if command -v crontab >/dev/null 2>&1 && [ -f lampac-docker/refresh_uatv.sh ]; then
   chmod +x lampac-docker/refresh_uatv.sh
   DIR="$(pwd)/lampac-docker"
-  ( crontab -l 2>/dev/null | grep -v refresh_uatv.sh; echo "30 5 * * * $DIR/refresh_uatv.sh" ) | crontab - 2>/dev/null && \
+  ( (crontab -l 2>/dev/null || true) | awk -v job="$DIR/refresh_uatv.sh" 'index($0,job)==0'; echo "30 5 * * * \"$DIR/refresh_uatv.sh\"" ) | crontab - 2>/dev/null && \
     echo "-> Cron авто-обновления IPTV поставлен (05:30)."
 fi
 
 # локальный IP хоста — только для подсказки
-IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
 [ -z "$IP" ] && IP="<IP-этого-сервера>"
 
 cat <<EOF
