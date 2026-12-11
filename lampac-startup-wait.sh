@@ -1,13 +1,13 @@
 #!/usr/bin/sh
 set -eu
 
-check_host="${LAMPAC_STARTUP_CHECK_HOST:-ns3bg91xvuqfvq9h.cfhttp.top}"
-check_url="${LAMPAC_STARTUP_CHECK_URL:-http://ns3bg91xvuqfvq9h.cfhttp.top/api/v1.0/conf?apikey=1}"
-wait_seconds="${LAMPAC_STARTUP_WAIT_SECONDS:-180}"
+check_host="${LAMPAC_STARTUP_CHECK_HOST:-connectivitycheck.gstatic.com}"
+check_url="${LAMPAC_STARTUP_CHECK_URL:-http://connectivitycheck.gstatic.com/generate_204}"
+wait_seconds="${LAMPAC_STARTUP_WAIT_SECONDS:-60}"
 
 case "$wait_seconds" in
   ''|*[!0-9]*)
-    wait_seconds=180
+    wait_seconds=60
     ;;
 esac
 
