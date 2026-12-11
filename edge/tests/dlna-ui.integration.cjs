@@ -53,6 +53,7 @@ async function main() {
                 }, { retired, keep: base + '/torrent-actions.js?v=20261009' });
                 await page.goto(base, { waitUntil: 'domcontentloaded' });
                 await page.waitForFunction(() => window.appready && window.plugin_lampac_dlna);
+                await page.locator('.welcome').waitFor({ state: 'hidden' });
                 await page.waitForFunction(retired => !JSON.stringify(Lampa.Storage.get('plugins', [])).includes(retired) &&
                     !JSON.stringify(Lampa.Plugins.get()).includes(retired), retired);
                 const plugins = await page.evaluate(() => Lampa.Plugins.get());

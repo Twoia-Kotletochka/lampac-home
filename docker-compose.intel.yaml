@@ -1,0 +1,12 @@
+# Optional Intel GPU support; combine with docker-compose.yaml.
+services:
+  lampac:
+    image: lampac-home:intel-20261211
+    build:
+      context: ./lampac-docker/docker/intel
+    environment:
+      LAMPAC_DLNA_HWACCEL: vaapi
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${LAMPAC_RENDER_GID:-992}"

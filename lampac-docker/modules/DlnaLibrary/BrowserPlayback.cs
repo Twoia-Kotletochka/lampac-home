@@ -21,10 +21,11 @@ namespace GStreamer;
 // at keyframes; -ss/-t streamcopy alone repeats frames from the previous GOP.
 public class DlnaBrowserController : Controller
 {
-    sealed record Source(string Relative, long Length, DateTime Stamp, double[] Cuts, bool CopyVideo, bool CopyAudio);
+    sealed record Source(string Relative, long Length, DateTime Stamp, double[] Cuts, bool CopyVideo, bool CopyAudio, bool Hardware, bool Hdr);
     static readonly MemoryCache sources = new(new MemoryCacheOptions { SizeLimit = 128 });
     static readonly MemoryCache segments = new(new MemoryCacheOptions { SizeLimit = 128L * 1024 * 1024 });
     static readonly SemaphoreSlim preparation = new(2, 2);
+    static bool HardwareEnabled => Environment.GetEnvironmentVariable("LAMPAC_DLNA_HWACCEL") == "vaapi" && System.IO.File.Exists("/dev/dri/renderD128");
 
     static string Root => Path.GetFullPath(CoreInit.CurrentConf?["DLNA"]?["path"]?.ToString() ?? "data/dlna");
 
@@ -59,11 +60,11 @@ public class DlnaBrowserController : Controller
         try
         {
             var info = new FileInfo(file);
-            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts4:" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
+            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts5:" + HardwareEnabled + ":" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
             if (!sources.TryGetValue(id, out Source source))
             {
                 byte[] json = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-                    "format=duration:stream=codec_type,codec_name,pix_fmt", "-of", "json", file }, 1024 * 1024, HttpContext.RequestAborted);
+                    "format=duration:stream=codec_type,codec_name,pix_fmt,color_transfer", "-of", "json", file }, 1024 * 1024, HttpContext.RequestAborted);
                 var probe = JObject.Parse(Encoding.UTF8.GetString(json));
                 if (!double.TryParse(probe["format"]?["duration"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double duration) ||
                     !double.IsFinite(duration) || duration <= 0) return StatusCode(422);
@@ -75,11 +76,16 @@ public class DlnaBrowserController : Controller
                     if (cue >= cuts[cuts.Count - 1] + 6 && cue < duration - 0.1) cuts.Add(cue);
                 cuts.Add(duration);
                 if (cuts.Zip(cuts.Skip(1), (a, b) => b - a).Any(length => length > 30)) return StatusCode(422);
+                string codec = video["codec_name"]?.ToString(), pixel = video["pix_fmt"]?.ToString();
+                bool hardware = HardwareEnabled && (codec == "hevc" || codec == "vp9" || codec == "av1") &&
+                    (pixel == "yuv420p" || pixel == "yuv420p10le");
+                bool hdr = video["color_transfer"]?.ToString() is "smpte2084" or "arib-std-b67";
                 source = new Source(path, info.Length, info.LastWriteTimeUtc, cuts.ToArray(),
-                    video["codec_name"]?.ToString() == "h264" && video["pix_fmt"]?.ToString() == "yuv420p", audio["codec_name"]?.ToString() == "aac");
+                    codec == "h264" && pixel == "yuv420p", audio["codec_name"]?.ToString() == "aac", hardware, hdr);
                 sources.Set(id, source, new MemoryCacheEntryOptions().SetSize(1).SetSlidingExpiration(TimeSpan.FromHours(4)));
             }
             int target = (int)Math.Ceiling(source.Cuts.Zip(source.Cuts.Skip(1), (a, b) => b - a).Max());
+            Response.Headers["X-Lampac-Video-Mode"] = source.CopyVideo ? "copy" : source.Hardware ? "vaapi" : "software";
             var playlist = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:")
                 .Append(target).Append("\n#EXT-X-MEDIA-SEQUENCE:0\n");
             for (int index = 0; index < source.Cuts.Length - 1; index++)
@@ -105,6 +111,7 @@ public class DlnaBrowserController : Controller
             if (file == null) return NotFound();
             var info = new FileInfo(file);
             if (info.Length != source.Length || info.LastWriteTimeUtc != source.Stamp) return NotFound();
+            Response.Headers["X-Lampac-Video-Mode"] = source.CopyVideo ? "copy" : source.Hardware ? "vaapi" : "software";
             string key = id + ":" + index;
             if (!segments.TryGetValue(key, out byte[] data))
             {
@@ -123,7 +130,7 @@ public class DlnaBrowserController : Controller
             return File(data, "video/mp2t", enableRangeProcessing: true);
         }
         catch (OperationCanceledException) { return StatusCode(503); }
-        catch (IOException) { return StatusCode(502); }
+        catch (IOException error) { Console.Error.WriteLine("DLNA browser segment " + index + ": " + error.Message); return StatusCode(502); }
         catch (UnauthorizedAccessException) { return NotFound(); }
     }
 
@@ -152,9 +159,18 @@ public class DlnaBrowserController : Controller
         try
         {
             var args = new List<string>(input);
-            args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a:0", "-sn", "-dn", "-c:v", source.CopyVideo ? "copy" : "libx264" });
-            if (!source.CopyVideo) args.AddRange(new[] { "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "2",
-                "-bf", "0", "-fps_mode", "passthrough", "-force_key_frames", Time(from) + "," + Time(until) });
+            if (source.Hardware) args.InsertRange(0, new[] { "-init_hw_device", "vaapi=va:/dev/dri/renderD128",
+                "-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi" });
+            args.AddRange(new[] { "-map", "0:v:0", "-map", "0:a:0", "-sn", "-dn", "-c:v", source.CopyVideo ? "copy" : source.Hardware ? "h264_vaapi" : "libx264" });
+            if (source.Hardware)
+            {
+                // Decode, HDR-to-SDR tone mapping and encoding stay on Intel GPU.
+                // Preserve source resolution; direct/VLC and H.264 copy paths are unchanged.
+                args.AddRange(new[] { "-vf", source.Hdr ? "tonemap_vaapi=format=nv12:matrix=bt709:primaries=bt709:transfer=bt709" : "scale_vaapi=format=nv12",
+                    "-qp", "21", "-quality", "4", "-async_depth", "4" });
+            }
+            else if (!source.CopyVideo) args.AddRange(new[] { "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "2" });
+            if (!source.CopyVideo) args.AddRange(new[] { "-bf", "0", "-fps_mode", "passthrough", "-force_key_frames", Time(from) + "," + Time(until) });
             args.AddRange(new[] { "-c:a", source.CopyAudio ? "copy" : "aac" });
             // Lock AAC encoder frames to one global 1024-sample grid. The
             // reencoded-video path must also discard encoder-delay audio outside
@@ -187,7 +203,16 @@ public class DlnaBrowserController : Controller
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(35));
         using var process = Process.Start(start);
-        async Task Drain() { var chars = new char[2048]; while (await process.StandardError.ReadAsync(chars, deadline.Token) > 0) { } }
+        var diagnostic = new StringBuilder();
+        async Task Drain()
+        {
+            var chars = new char[2048]; int count;
+            while ((count = await process.StandardError.ReadAsync(chars, deadline.Token)) > 0)
+            {
+                diagnostic.Append(chars, 0, count);
+                if (diagnostic.Length > 4096) diagnostic.Remove(0, diagnostic.Length - 4096);
+            }
+        }
         var errors = Drain();
         try
         {
@@ -198,7 +223,7 @@ public class DlnaBrowserController : Controller
                 output.Write(buffer, 0, count);
             }
             await process.WaitForExitAsync(deadline.Token); await errors;
-            if (process.ExitCode != 0) throw new IOException("Media packaging failed");
+            if (process.ExitCode != 0) throw new IOException("Media packaging failed: " + diagnostic.ToString().Trim());
             return output.ToArray();
         }
         finally

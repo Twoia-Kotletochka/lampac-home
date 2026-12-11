@@ -182,7 +182,10 @@
           subtitles: Array.isArray(element.subtitles) ? element.subtitles.map(function (subtitle) {
             return Object.assign({}, subtitle, { url: account(subtitle.url) });
           }) : element.subtitles,
-          timeline: element.lampac_timeline || Lampa.Timeline.view(Lampa.Utils.hash(element.name))
+          // Read the saved position again on each launch; card/playlist snapshots
+          // can be older than the most recent pause or another playback session.
+          timeline: Lampa.Timeline.view(element.lampac_timeline && element.lampac_timeline.hash !== undefined ?
+            element.lampac_timeline.hash : Lampa.Utils.hash(element.name))
         };
       }
 
@@ -730,9 +733,46 @@
       };
     }
 
+    function installTimelineCheckpoints() {
+      if (window.lampacDlnaTimelineCheckpoints || !Lampa.Player.listener) return;
+      window.lampacDlnaTimelineCheckpoints = true;
+      var session;
+      function save(force) {
+        if (!session || Lampa.Player.playdata() !== session.data || Lampa.PlayerVideo.video() !== session.media) return;
+        var timeline = session.data.timeline, media = session.media;
+        if (!timeline || typeof timeline.handler !== 'function' || timeline.stop_recording || timeline.waiting_for_user ||
+            media.seeking || media.readyState < 2 || media.error ||
+            timeline.continued === false && Lampa.Storage.field('player_timecode') !== 'again') return;
+        var time = Number(media.currentTime), duration = Number(media.duration), now = Date.now();
+        if (!isFinite(time) || !isFinite(duration) || time < 0 || duration <= 0 ||
+            !force && now - session.savedAt < 5000 || Math.abs(time - session.savedTime) < 0.25) return;
+        try {
+          timeline.time = time;
+          timeline.duration = duration;
+          timeline.percent = Math.round(time / duration * 100);
+          timeline.handler(timeline.percent, time, duration);
+          session.savedAt = now;
+          session.savedTime = time;
+        } catch (error) { console.warn('DLNA', 'Не удалось сохранить позицию просмотра', error.message); }
+      }
+      Lampa.Player.listener.follow('ready', function (data) {
+        var media = Lampa.PlayerVideo.video();
+        if (!data || !data.lampac_dlna_path || !media || !media.addEventListener) { session = null; return; }
+        session = { data: data, media: media, savedAt: 0, savedTime: -1 };
+        media.addEventListener('timeupdate', function () { save(false); });
+        media.addEventListener('pause', function () { save(true); });
+        media.addEventListener('ended', function () { save(true); });
+      });
+      // Safari may suspend or discard a tab without closing Lampa's own player.
+      window.addEventListener('pagehide', function () { save(true); });
+      window.addEventListener('beforeunload', function () { save(true); });
+      document.addEventListener('visibilitychange', function () { if (document.hidden) save(true); });
+    }
+
     window.lampac_dlna_adres = '{localhost}/dlna';
     function startPlugin() {
       window.plugin_lampac_dlna = true;
+      installTimelineCheckpoints();
       Lampa.Template.add('lampac_dlna_css', "\n        <style>\n        .lampac-dnla-files .card__file-icon{left:50%;top:50%;width:5em;height:5em;margin-left:-2.5em;margin-top:-2.5em;background-color:transparent;-webkit-border-radius:0;border-radius:0;position:absolute}.lampac-dnla-files .card__file-icon>svg{width:5em !important;height:5em !important}.lampac-dnla-files .card__title{word-break:break-all;line-height:1.4;max-height:4.3em}.lampac-dnla-files .card__folder-files{position:absolute;top:50%;left:50%;width:3em;text-align:center;margin-left:-1.5em;margin-top:-0.5em;color:#000;font-size:1.5em;font-weight:700}.lampac-dnla-head{padding:2em 1.5em 1em 1.5em}.lampac-dnla-head>div{font-size:1.4em;font-weight:300;word-break:break-all}.lampac-dlna-manager{display:none;position:absolute;left:0;bottom:0;right:0;padding:1em}.lampac-dlna-manager__body{display:-webkit-box;display:-webkit-flex;display:-moz-box;display:-ms-flexbox;display:flex;-webkit-box-pack:justify;-webkit-justify-content:space-between;-moz-box-pack:justify;-ms-flex-pack:justify;justify-content:space-between}.lampac-dlna-manager.active{display:block}\n        </style>\n    ");
       $('body').append(Lampa.Template.get('lampac_dlna_css', {}, true));
       Lampa.Component.add('lampac_dnla', Dlna);

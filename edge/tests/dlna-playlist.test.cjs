@@ -17,7 +17,7 @@ function client(type = 'browser', mse = true) {
         Hls: { isSupported: () => mse }, lampac_dlna_adres: 'http://lampa.example/dlna',
         Lampa: {
             Platform: { get: () => type, tv: () => type !== 'browser' },
-            Timeline: { view: hash => ({ hash, percent: 0 }) }, Utils: { hash: name => name },
+            Timeline: { view: hash => ({ hash, percent: (Number(String(hash).match(/e0(\d)/)?.[1]) - 1) * 20 }) }, Utils: { hash: name => name },
             PlayerVideo: {
                 url(url, direct) {
                     calls.direct = direct;
@@ -42,7 +42,7 @@ const entries = ['mkv', 'webm', 'mp4'].map((extension, i) => ({
     path: `Show/Season 1/Show.s01e0${i + 1}.${extension}`,
     uri: `http://lampa.example/dlna/stream?path=episode${i + 1}`,
     display_title: `Сезон 1, серия ${i + 1} — Название <${i + 1}>`,
-    lampac_timeline: { percent: i * 20 },
+    lampac_timeline: { hash: `Show.s01e0${i + 1}.${extension}`, percent: i * 20 },
     subtitles: [{ label: 'Русский', url: `http://lampa.example/subtitle?id=${i + 1}` }]
 }));
 
@@ -56,7 +56,9 @@ for (const mse of [true, false]) {
     assert.equal(c.calls.playing, c.calls.playlist[1], 'Start the selected episode, not the first');
     assert.equal(c.calls.primes, 1, 'Prime the initial video only once');
     c.calls.playlist.forEach((video, i) => {
-        assert.equal(video.timeline, entries[i].lampac_timeline, 'Keep independent progress per episode');
+        assert.equal(video.timeline.hash, entries[i].lampac_timeline.hash, 'Keep the existing history key');
+        assert.equal(video.timeline.percent, entries[i].lampac_timeline.percent, 'Read independent progress per episode');
+        assert.notEqual(video.timeline, entries[i].lampac_timeline, 'Re-read progress rather than reusing a stale card snapshot');
         assert.equal(video.lampac_dlna_path, entries[i].path);
         assert.ok(video.title.includes('&lt;'), 'Escape metadata in every playlist entry');
         assert.ok(video.subtitles[0].url.includes('uid=fixture'));
