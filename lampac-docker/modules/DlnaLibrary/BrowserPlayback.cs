@@ -60,22 +60,27 @@ public class DlnaBrowserController : Controller
         try
         {
             var info = new FileInfo(file);
-            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts5:" + HardwareEnabled + ":" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
+            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts6:" + HardwareEnabled + ":" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
             if (!sources.TryGetValue(id, out Source source))
             {
                 byte[] json = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file", "-show_entries",
-                    "format=duration:stream=codec_type,codec_name,pix_fmt,color_transfer", "-of", "json", file }, 1024 * 1024, HttpContext.RequestAborted);
+                    "stream=index,codec_type,codec_name,pix_fmt,color_transfer,avg_frame_rate,r_frame_rate", "-of", "json", file }, 1024 * 1024, HttpContext.RequestAborted);
                 var probe = JObject.Parse(Encoding.UTF8.GetString(json));
-                if (!double.TryParse(probe["format"]?["duration"]?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double duration) ||
-                    !double.IsFinite(duration) || duration <= 0) return StatusCode(422);
                 var video = probe["streams"]?.FirstOrDefault(s => s["codec_type"]?.ToString() == "video");
                 var audio = probe["streams"]?.FirstOrDefault(s => s["codec_type"]?.ToString() == "audio");
-                if (video == null || audio == null) return StatusCode(422);
+                if (video == null || audio == null) return StatusCode(422, "В файле не найдены видео и звуковая дорожка для браузерного просмотра.");
+                var cues = CueTimes(file);
+                // Container duration includes every subtitle/audio/attachment track.
+                // Probe only the tail of the streams actually mapped by Package().
+                // The video cue index locates that tail without scanning the movie.
+                double duration = await MediaEnd(file, cues[cues.Length - 1], video, audio, HttpContext.RequestAborted);
+                if (!double.IsFinite(duration) || duration <= 0) return StatusCode(422, "Не удалось определить длительность видео и звука.");
                 var cuts = new List<double> { 0 };
-                foreach (double cue in CueTimes(file))
+                foreach (double cue in cues)
                     if (cue >= cuts[cuts.Count - 1] + 6 && cue < duration - 0.1) cuts.Add(cue);
                 cuts.Add(duration);
-                if (cuts.Zip(cuts.Skip(1), (a, b) => b - a).Any(length => length > 30)) return StatusCode(422);
+                if (cuts.Zip(cuts.Skip(1), (a, b) => b - a).Any(length => length > 30))
+                    return StatusCode(422, "В видео слишком большой интервал между опорными кадрами для безопасной перемотки.");
                 string codec = video["codec_name"]?.ToString(), pixel = video["pix_fmt"]?.ToString();
                 bool hardware = HardwareEnabled && (codec == "hevc" || codec == "vp9" || codec == "av1") &&
                     (pixel == "yuv420p" || pixel == "yuv420p10le");
@@ -95,7 +100,12 @@ public class DlnaBrowserController : Controller
             return Content(playlist.Append("#EXT-X-ENDLIST\n").ToString(), "application/vnd.apple.mpegurl; charset=utf-8");
         }
         catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
-        catch (IOException) { return StatusCode(502, "Не удалось подготовить серию для браузера"); }
+        catch (OperationCanceledException) { return StatusCode(503, "Подготовка видео заняла слишком много времени. Повторите запуск."); }
+        catch (IOException error)
+        {
+            Console.Error.WriteLine("DLNA browser manifest: " + error.Message);
+            return StatusCode(502, "Не удалось прочитать индекс или дорожки видео для браузерного просмотра.");
+        }
         finally { preparation.Release(); }
     }
 
@@ -135,6 +145,51 @@ public class DlnaBrowserController : Controller
     }
 
     static string Time(double value) => value.ToString("F6", CultureInfo.InvariantCulture);
+
+    static double Number(JToken value)
+        => double.TryParse(value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) ? number : double.NaN;
+
+    static async Task<double> MediaEnd(string file, double lastCue, JToken video, JToken audio, CancellationToken cancel)
+    {
+        if (!double.IsFinite(lastCue) || lastCue < 0) throw new IOException("Invalid final video cue");
+        double frameDuration = 0.04;
+        foreach (string rate in new[] { video["avg_frame_rate"]?.ToString(), video["r_frame_rate"]?.ToString() })
+        {
+            var parts = (rate ?? "").Split('/');
+            if (parts.Length == 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double numerator) &&
+                double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double denominator) &&
+                numerator > 0 && denominator > 0 && double.IsFinite(numerator) && double.IsFinite(denominator))
+            { frameDuration = denominator / numerator; break; }
+        }
+        // Keep video enabled during seeking: selecting audio alone can make
+        // Matroska scan from the beginning when it has video-only Cues. Bound
+        // the tail to the segment safety limit, then filter stream IDs here.
+        byte[] json = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file",
+            "-read_intervals", Time(Math.Max(0, lastCue - 1)) + "%" + Time(lastCue + 31), "-show_packets",
+            "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time", "-of", "json", file }, 4 * 1024 * 1024, cancel);
+        int videoIndex = video["index"].Value<int>(), audioIndex = audio["index"].Value<int>();
+        double videoEnd = 0, audioEnd = 0, videoLength = frameDuration, audioLength = 0.001;
+        var packets = JObject.Parse(Encoding.UTF8.GetString(json))["packets"];
+        if (packets != null) foreach (var packet in packets)
+        {
+            int? index = packet["stream_index"]?.Value<int>();
+            if (index != videoIndex && index != audioIndex) continue;
+            double pts = Number(packet["pts_time"]);
+            if (!double.IsFinite(pts)) pts = Number(packet["dts_time"]);
+            if (!double.IsFinite(pts)) continue;
+            double length = Number(packet["duration_time"]);
+            // Some demuxers omit the final packet duration. Use the preceding
+            // packet from the same track rather than shortening its last frame.
+            if (!double.IsFinite(length) || length <= 0) length = index == videoIndex ? videoLength : audioLength;
+            else if (index == videoIndex) videoLength = length;
+            else audioLength = length;
+            if (!double.IsFinite(pts + length)) continue;
+            if (index == videoIndex) videoEnd = Math.Max(videoEnd, pts + length);
+            else audioEnd = Math.Max(audioEnd, pts + length);
+        }
+        if (videoEnd <= 0) throw new IOException("Missing final video packets");
+        return Math.Max(videoEnd, audioEnd);
+    }
 
     static async Task<byte[]> Package(Source source, string file, int index, CancellationToken cancel)
     {

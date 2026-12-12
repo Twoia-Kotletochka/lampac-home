@@ -10,6 +10,7 @@ const sampleFile = process.env.LAMPAC_DLNA_FILE || 'ExampleShow/Season01/Example
 const retired = 'https://ipavlin98.github.io/lmp-plugins/anime-skip.js';
 const profiles = [
     ['Windows browser', { viewport: { width: 1366, height: 900 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36' }],
+    ['Windows Edge profile', { viewport: { width: 1366, height: 900 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0' }],
     ['Mac Safari layout', { viewport: { width: 1366, height: 900 }, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15' }],
     ['Mac Chromium layout', { viewport: { width: 1366, height: 900 }, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36' }],
     ['Android phone', devices['Pixel 7']],
@@ -78,11 +79,12 @@ async function main() {
                 assert.equal(start.error, undefined);
                 assert.equal(await page.evaluate(() => Hls.isSupported() ? Lampa.Player.playdata().hls_type : 'hlsjs'), 'hlsjs',
                     'Mac and Windows must use MSE when supported, even if native HLS is advertised');
-                if (name === 'Windows browser') {
+                if (name === 'Windows browser' || name === 'Windows Edge profile') {
                     const seconds = Number(process.env.LAMPAC_SMOOTH_SECONDS || 20);
                     await page.evaluate(() => {
                         const video = document.querySelector('video');
-                        window.__dlnaSmooth = { waiting: [], times: [] };
+                        const quality = video.getVideoPlaybackQuality();
+                        window.__dlnaSmooth = { waiting: [], times: [], baseline: { total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames } };
                         video.addEventListener('waiting', () => __dlnaSmooth.waiting.push(video.currentTime));
                         function frame(_, info) { __dlnaSmooth.times.push(info.mediaTime); video.requestVideoFrameCallback(frame); }
                         video.requestVideoFrameCallback(frame);
@@ -93,14 +95,17 @@ async function main() {
                         return { time: video.currentTime, error: video.error?.message, waiting: __dlnaSmooth.waiting,
                             reversed: times.filter((time, i) => i && time <= times[i - 1]).length,
                             maxStep: Math.max(...times.slice(1).map((time, i) => time - times[i])),
-                            total: quality.totalVideoFrames, dropped: quality.droppedVideoFrames };
+                            // Count only this steady-playback observation window,
+                            // not frames dropped while the initial UI was loading.
+                            total: quality.totalVideoFrames - __dlnaSmooth.baseline.total,
+                            dropped: quality.droppedVideoFrames - __dlnaSmooth.baseline.dropped };
                     });
+                    console.log('SMOOTH: ' + JSON.stringify(smooth));
                     assert.equal(smooth.error, undefined);
                     assert.deepEqual(smooth.waiting, [], 'No buffering after initial start');
                     assert.equal(smooth.reversed, 0, 'No backward/duplicate presentation timestamps');
                     assert.ok(smooth.maxStep < 0.17, 'No presentation freezes/skips over multiple frames');
                     assert.ok(smooth.dropped / smooth.total < 0.01, 'Fewer than 1% dropped frames');
-                    console.log('SMOOTH: ' + JSON.stringify(smooth));
                 }
                 async function scrub(fraction) {
                     await page.evaluate(() => Lampa.PlayerPanel.show(true));
