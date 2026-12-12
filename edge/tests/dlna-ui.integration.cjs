@@ -79,7 +79,7 @@ async function main() {
                 assert.equal(start.error, undefined);
                 assert.equal(await page.evaluate(() => Hls.isSupported() ? Lampa.Player.playdata().hls_type : 'hlsjs'), 'hlsjs',
                     'Mac and Windows must use MSE when supported, even if native HLS is advertised');
-                if (name === 'Windows browser' || name === 'Windows Edge profile') {
+                if ((name === 'Windows browser' || name === 'Windows Edge profile') && process.env.LAMPAC_UI_PHASE !== 'seek') {
                     const seconds = Number(process.env.LAMPAC_SMOOTH_SECONDS || 20);
                     await page.evaluate(() => {
                         const video = document.querySelector('video');
@@ -108,17 +108,32 @@ async function main() {
                     assert.ok(smooth.dropped / smooth.total < 0.01, 'Fewer than 1% dropped frames');
                 }
                 async function scrub(fraction) {
-                    await page.evaluate(() => Lampa.PlayerPanel.show(true));
+                    // show() initializes the panel; toggle() actually reveals
+                    // it again after its playback auto-hide timer has fired.
+                    await page.evaluate(() => Lampa.PlayerPanel.toggle());
                     const duration = await page.evaluate(() => document.querySelector('video').duration);
-                    const box = await page.locator('.player-panel__timeline').boundingBox();
+                    const bar = page.locator('.player-panel__timeline:visible').first();
+                    const box = await bar.boundingBox();
                     assert.ok(box && box.width > 0, 'Visible seek bar');
-                    const x = box.x + box.width * fraction, y = box.y + box.height / 2;
-                    if (options.hasTouch) await page.touchscreen.tap(x, y);
-                    else await page.mouse.click(x, y);
-                    await page.waitForFunction(target => {
+                    // Locator actions wait until the auto-hidden panel finishes
+                    // sliding in; absolute mouse coordinates can miss the bar.
+                    const position = { x: box.width * fraction, y: box.height / 2 };
+                    if (options.hasTouch) await bar.tap({ position });
+                    else await bar.click({ position });
+                    try { await page.waitForFunction(target => {
                         const video = document.querySelector('video');
                         return !video.seeking && video.readyState >= 3 && video.currentTime > target + 1 && video.currentTime < target + 12;
-                    }, duration * fraction, { timeout: 20000 });
+                    }, duration * fraction, { timeout: 20000 }); }
+                    catch (error) {
+                        console.log('SEEK DIAGNOSTIC: ' + JSON.stringify(await page.evaluate(() => {
+                            const video = document.querySelector('video');
+                            return { time: video?.currentTime, duration: video?.duration, seeking: video?.seeking,
+                                ready: video?.readyState, paused: video?.paused, error: video?.error?.message,
+                                buffer: video ? Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]) : [],
+                                info: $('.player-info__error').text() };
+                        })) + ' requests=' + JSON.stringify(segmentRequests.slice(-12)));
+                        throw error;
+                    }
                 }
                 segmentRequests.length = 0;
                 await scrub(0.48);

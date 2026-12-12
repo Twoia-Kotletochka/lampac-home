@@ -132,6 +132,9 @@ DLNA-библиотеки: тест намеренно отказывается 
 Anime Skip в сохранённом профиле. Профили Windows/Mac/Android/iPhone/iPad
 проверяют интерфейс и маршрутизацию; эмуляция Chromium не заменяет настоящий Safari.
 `LAMPAC_TEST_BROWSER=webkit` запускает WebKit вместо подключения к CDP;
+`LAMPAC_UI_PROFILE=Edge` выбирает профиль Windows Edge в Chromium.
+`LAMPAC_UI_PHASE=seek` ограничивает этот прогон запуском и реальными кликами
+шкалы, без проверки плавности; обычный запуск сохраняет строгие проверки.
 `LAMPAC_UI_PROFILE="Mac Safari"` выбирает соответствующий профиль. Linux WebKit
 проверяет движок и MSE, но не Apple AVFoundation на физическом устройстве.
 `LAMPAC_DLNA_PLUGIN_FILE` позволяет проверить локальный плагин через подмену
