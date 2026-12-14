@@ -48,6 +48,7 @@ services:
       - ./lampac-docker/plugins/on.js:/lampac/module/LampaWeb/plugins/on.js
       # One torrent menu for both the domain and the local web interface.
       - ./edge/static/ts.js:/lampac/wwwroot/torrent-actions.js:ro
+      - ./lampac-docker/screensaver:/lampac/wwwroot/screensaver:ro
       - ./lampac-docker/modules/TorrentActions:/lampac/module/TorrentActions:ro
       - ./lampac-docker/plugins/dlna-library.js:/lampac/module/DLNA/plugin.js:ro
       - ./lampac-docker/modules/DlnaLibrary/MovieFrames.cs:/lampac/module/DLNA/Services/MovieFrames.cs:ro
