@@ -31,22 +31,28 @@ async function main() {
         const response = await fetch(base + '/dlna/browser.m3u8?' + new URLSearchParams({ path: file, uid: 'transcode-regression' }));
         assert.equal(response.status, 200);
         const playlist = await response.text(), urls = playlist.split('\n').filter(line => line.startsWith('/'));
-        assert.equal(urls.length, 4);
-        let previousVideo, previousAudio;
-        for (const url of urls) {
+        const durations = [...playlist.matchAll(/#EXTINF:([^,]+)/g)].map(match => Number(match[1]));
+        assert.equal(urls.length, name === 'audio' ? 4 : 6, name + ': keep H.264 copy at 6s; non-copy video uses shorter cue-aligned segments');
+        assert.equal(durations.length, urls.length);
+        assert.equal(response.headers.get('x-lampac-video-mode'), name === 'audio' ? 'copy' : 'software');
+        let previousVideo, previousAudio, totalVideo = 0;
+        for (const [index, url] of urls.entries()) {
             const part = await fetch(new URL(url, base)); assert.equal(part.status, 200);
             const bytes = Buffer.from(await part.arrayBuffer());
             const packets = JSON.parse(run(['data/ffprobe', '-v', 'error', '-count_packets', '-show_packets', '-show_entries',
                 'packet=stream_index,pts_time,dts_time,duration_time', '-of', 'json', 'pipe:0'], bytes)).packets;
             const v = packets.filter(packet => packet.stream_index === 0), a = packets.filter(packet => packet.stream_index === 1);
-            assert.equal(v.length, 144, name + ': 24 fps × 6 seconds, no missing/extra frames');
+            assert.ok(Math.abs(v.length - durations[index] * 24) <= 1.001,
+                name + ': frame count follows this segment EXTINF within one frame');
+            totalVideo += v.length;
             if (previousVideo) {
                 assert.ok(Math.abs(+v[0].dts_time - +previousVideo.dts_time - +previousVideo.duration_time) < 0.002, name + ': video gap/overlap');
                 assert.ok(Math.abs(+a[0].pts_time - +previousAudio.pts_time - +previousAudio.duration_time) < 0.002, name + ': audio gap/overlap');
             }
             previousVideo = v.at(-1); previousAudio = a.at(-1);
         }
-        console.log('PASS: ' + name + ' transcode; 4 segments, 576 video frames, continuous video/audio timestamps');
+        assert.equal(totalVideo, 576, name + ': all 24 seconds × 24 fps retained, no missing/extra frames');
+        console.log('PASS: ' + name + ' transcode; ' + urls.length + ' segments, ' + totalVideo + ' video frames, continuous video/audio timestamps');
     }
 }
 main().catch(error => { console.error(error.stack); process.exitCode = 1; });

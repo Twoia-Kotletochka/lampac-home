@@ -44,6 +44,20 @@ public class MovieMetadataController : Controller
     }
     static int Rank(string language) => language switch { "ru" => 0, "uk" => 1, "en" => 2, "und" => 3, _ => 4 };
 
+    static bool IsImageName(string value) => Regex.IsMatch(value ?? "", @"\.(?:jpe?g|png|webp|gif|bmp|tiff?|svg|avif|heic|ico)$", RegexOptions.IgnoreCase);
+
+    static bool IsTitleVideo(JObject stream)
+    {
+        if (stream.Value<string>("codec_type") != "video") return false;
+        // Matroska cover attachments and MP4 cover art are exposed as video streams.
+        // Their TITLE belongs to the image, not the movie, even if it looks human-readable.
+        var disposition = stream["disposition"];
+        if (new[] { "attached_pic", "timed_thumbnails", "still_image" }.Any(flag => disposition?.Value<int?>(flag) == 1)) return false;
+        var tags = stream["tags"];
+        return !(tags?.Value<string>("mimetype")?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ?? false) &&
+            !IsImageName(tags?.Value<string>("filename"));
+    }
+
     public static Metadata Select(string path, JObject probe)
     {
         var titles = new List<Title>();
@@ -59,14 +73,14 @@ public class MovieMetadataController : Controller
                 string text = Regex.Replace(tag.Value.ToString(), @"[\s\p{Cc}]+", " ").Trim();
                 if (text.Length == 0 || text.Length > 512 || text.Equals(System.IO.Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) ||
                     Regex.IsMatch(text, @"^(?:video|audio|track\s*\d*|und|eng|rus|ukr|h\.?264|hevc|aac|ac-?3|\d{3,4}p)$", RegexOptions.IgnoreCase) ||
-                    Regex.IsMatch(text, @"\.(?:mkv|mp4|avi|webm)$", RegexOptions.IgnoreCase)) continue;
+                    Regex.IsMatch(text, @"\.(?:mkv|mp4|avi|webm)$", RegexOptions.IgnoreCase) || IsImageName(text)) continue;
                 string language = Language(key.Groups["language"].Success ? key.Groups["language"].Value : fallback);
                 if (!titles.Any(t => t.Language == language && t.Text == text)) titles.Add(new Title(language, text));
             }
         }
         // Video's TITLE is usually episode-specific; audio titles are dubbing credits.
         foreach (var stream in probe["streams"]?.OfType<JObject>() ?? Enumerable.Empty<JObject>())
-            if (stream.Value<string>("codec_type") == "video") Read(stream["tags"] as JObject, stream["tags"]?["language"]?.ToString());
+            if (IsTitleVideo(stream)) Read(stream["tags"] as JObject, stream["tags"]?["language"]?.ToString());
         Read(probe["format"]?["tags"] as JObject, probe["format"]?["tags"]?["language"]?.ToString());
         var sorted = titles.OrderBy(t => Rank(t.Language)).Take(32).ToArray();
         return new Metadata(path, sorted.FirstOrDefault()?.Text, sorted.FirstOrDefault()?.Language, sorted);
@@ -77,7 +91,7 @@ public class MovieMetadataController : Controller
         var start = new ProcessStartInfo("/usr/bin/nice") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (string arg in new[] { "-n", "15", Path.GetFullPath("data/ffprobe"), "-v", "error", "-threads", "1", "-protocol_whitelist", "file",
             "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,mpegvideo,ogg",
-            "-show_entries", "format_tags:stream=codec_type:stream_tags", "-of", "json", file }) start.ArgumentList.Add(arg);
+            "-show_entries", "format_tags:stream=codec_type:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_tags", "-of", "json", file }) start.ArgumentList.Add(arg);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
         using var process = Process.Start(start);

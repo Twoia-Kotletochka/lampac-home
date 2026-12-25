@@ -205,15 +205,6 @@
             return result;
           };
           player.__lampacDlnaDirect = true;
-          if (player.listener && player.listener.follow) player.listener.follow('error', function (event) {
-            player.__lampacDlnaStall = null;
-            var data = Lampa.Player.playdata && Lampa.Player.playdata();
-            var media = player.video && player.video();
-            if (data && data.lampac_dlna_browser && media && event.fatal === false &&
-                /\[(?:bufferStalledError|bufferNudgeOnStall|bufferSeekOverHole)\]/.test(event.error || '')) {
-              player.__lampacDlnaStall = { media: media, time: media.currentTime, message: event.error };
-            }
-          });
         }
         function primeBrowserVideo() {
           var player = Lampa.PlayerVideo;
@@ -221,16 +212,6 @@
           if (!media || !media.play || media.__lampacDlnaPrimed) return;
           media.__lampacDlnaPrimed = true;
           media.playsInline = true;
-          media.addEventListener('timeupdate', function () {
-            var stalled = player.__lampacDlnaStall;
-            if (!stalled || stalled.media !== media || media.paused || media.seeking || media.error || media.readyState < 3 ||
-                media.currentTime <= stalled.time + 0.05) return;
-            player.__lampacDlnaStall = null;
-            if (Lampa.PlayerInfo && Lampa.PlayerInfo.render) {
-              var error = Lampa.PlayerInfo.render().find('.player-info__error');
-              if (error.text() === stalled.message) error.addClass('hide').text('');
-            }
-          });
           var promise = media.play();
           if (promise && promise.catch) promise.catch(function (error) {
             // A denied play request must leave a usable user-gesture button,
@@ -733,6 +714,32 @@
       };
     }
 
+    function installDlnaMenu(button) {
+      var list = document.querySelector('.menu .menu__list');
+      if (!list || list.lampacDlnaMenu) return;
+      list.lampacDlnaMenu = true;
+
+      function first() {
+        // Lampa's editor reapplies menu_sort after startup and late plugin additions.
+        // Move only our entry, retaining every other saved item and its order.
+        var saved = Lampa.Storage.get('menu_sort', '[]');
+        if (Array.isArray(saved)) {
+          var order = ['DLNA'];
+          saved.forEach(function (name) { if (name !== 'DLNA') order.push(name); });
+          if (JSON.stringify(saved) !== JSON.stringify(order)) Lampa.Storage.set('menu_sort', order);
+        }
+        if (list.firstChild !== button[0]) list.insertBefore(button[0], list.firstChild);
+      }
+
+      first();
+      if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(first).observe(list, { childList: true });
+      } else {
+        // Older TV engines have no MutationObserver; the same rule still applies.
+        setInterval(first, 1000);
+      }
+    }
+
     function installTimelineCheckpoints() {
       if (window.lampacDlnaTimelineCheckpoints || !Lampa.Player.listener) return;
       window.lampacDlnaTimelineCheckpoints = true;
@@ -788,7 +795,8 @@
         return url;
       }
       function add() {
-        var button = $("<li class=\"menu__item selector\" data-action=\"sisi\">\n            <div class=\"menu__ico\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:svgjs=\"http://svgjs.com/svgjs\" width=\"512\" height=\"512\" x=\"0\" y=\"0\" viewBox=\"0 0 512 512\" xml:space=\"preserve\">\n                    <path d=\"M406,332c-29.641,0-55.761,14.581-72.167,36.755L191.99,296.124c2.355-8.027,4.01-16.346,4.01-25.124\n                        c0-11.906-2.441-23.225-6.658-33.636l148.445-89.328C354.307,167.424,378.589,180,406,180c49.629,0,90-40.371,90-90\n                        c0-49.629-40.371-90-90-90c-49.629,0-90,40.371-90,90c0,11.437,2.355,22.286,6.262,32.358l-148.887,89.59\n                        C156.869,193.136,132.937,181,106,181c-49.629,0-90,40.371-90,90c0,49.629,40.371,90,90,90c30.13,0,56.691-15.009,73.035-37.806\n                        l141.376,72.395C317.807,403.995,316,412.75,316,422c0,49.629,40.371,90,90,90c49.629,0,90-40.371,90-90\n                        C496,372.371,455.629,332,406,332z\" fill=\"currentColor\"></path>\n                </svg>\n            </div>\n            <div class=\"menu__text\">DLNA</div>\n        </li>");
+        if (document.querySelector('.menu .menu__list [data-action="lampac_dlna"]')) return;
+        var button = $("<li class=\"menu__item selector\" data-action=\"lampac_dlna\">\n            <div class=\"menu__ico\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:svgjs=\"http://svgjs.com/svgjs\" width=\"512\" height=\"512\" x=\"0\" y=\"0\" viewBox=\"0 0 512 512\" xml:space=\"preserve\">\n                    <path d=\"M406,332c-29.641,0-55.761,14.581-72.167,36.755L191.99,296.124c2.355-8.027,4.01-16.346,4.01-25.124\n                        c0-11.906-2.441-23.225-6.658-33.636l148.445-89.328C354.307,167.424,378.589,180,406,180c49.629,0,90-40.371,90-90\n                        c0-49.629-40.371-90-90-90c-49.629,0-90,40.371-90,90c0,11.437,2.355,22.286,6.262,32.358l-148.887,89.59\n                        C156.869,193.136,132.937,181,106,181c-49.629,0-90,40.371-90,90c0,49.629,40.371,90,90,90c30.13,0,56.691-15.009,73.035-37.806\n                        l141.376,72.395C317.807,403.995,316,412.75,316,422c0,49.629,40.371,90,90,90c49.629,0,90-40.371,90-90\n                        C496,372.371,455.629,332,406,332z\" fill=\"currentColor\"></path>\n                </svg>\n            </div>\n            <div class=\"menu__text\">DLNA</div>\n        </li>");
         button.on('hover:enter', function () {
           Lampa.Activity.push({
             url: '',
@@ -797,7 +805,7 @@
             page: 1
           });
         });
-        $('.menu .menu__list').eq(0).append(button);
+        installDlnaMenu(button);
       }
 	  function percecing(){
 		  var id = Lampa.Utils.uid(4);

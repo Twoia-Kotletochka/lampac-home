@@ -7,8 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium, devices } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const base = process.env.LAMPAC_TEST_LAN || 'http://127.0.0.1:9118';
-const plugin = base + '/screensaver/plugin.js?v=20261214-1';
+const plugin = base + '/screensaver/plugin.js?v=aerial-3';
 const local = base + '/screensaver/idle-v1.mp4';
+const footage = ['clouds-v1.mp4', 'river-v1.mp4', 'sunflower-v1.mp4'];
 const profiles = [
     ['Edge browser', { viewport: { width: 1366, height: 900 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0' }, false],
     ['iPad layout', devices['iPad Pro 11'], false],
@@ -35,15 +36,22 @@ async function main() {
             try {
                 const page = await context.newPage();
                 const requests = [];
+                let failAerial = false;
                 await page.route('**/*', route => {
                     const url = route.request().url();
+                    if (process.env.LAMPAC_SCREENSAVER_OLD_SOURCE && url === base + '/screensaver/old-v1.js') {
+                        return route.fulfill({ contentType: 'application/javascript', body: fs.readFileSync(process.env.LAMPAC_SCREENSAVER_OLD_SOURCE) });
+                    }
                     if (url === base + '/__screensaver-check') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head></head><body></body></html>' });
                     if (/^https?:/.test(url) && !url.startsWith(base + '/')) return route.abort();
                     if (url.includes('/screensaver/')) requests.push(url);
+                    if (failAerial && new URL(url).pathname.startsWith('/screensaver/aerial/')) return route.abort();
                     if (process.env.LAMPAC_SCREENSAVER_SOURCE && url.includes('/screensaver/')) {
-                        const file = url.includes('/plugin.js') ? 'plugin.js' : 'idle-v1.mp4';
-                        return route.fulfill({ contentType: file.endsWith('.js') ? 'application/javascript' : 'video/mp4',
-                            body: fs.readFileSync(path.resolve(__dirname, '../../lampac-docker/screensaver', file)) });
+                        const file = new URL(url).pathname.split('/').pop();
+                        if (['plugin.js', 'footage-poster-v1.jpg', ...footage].includes(file)) {
+                            return route.fulfill({ contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.jpg') ? 'image/jpeg' : 'video/mp4',
+                                body: fs.readFileSync(path.resolve(__dirname, '../../lampac-docker/screensaver', file)) });
+                        }
                     }
                     return route.continue();
                 });
@@ -68,13 +76,39 @@ async function main() {
                     Lampa.Keypad.enable();
                     Lampa.Storage.set('screensaver_type', 'aerial');
                 });
+                if (process.env.LAMPAC_SCREENSAVER_OLD_SOURCE) {
+                    await page.addScriptTag({ url: base + '/screensaver/old-v1.js' });
+                    assert.ok(await page.evaluate(() => window.lampacScreensaver.version < 3));
+                }
                 await page.addScriptTag({ url: plugin });
+                assert.equal(await page.evaluate(() => window.lampacScreensaver.version), 3, 'Upgrade after cached v1/v2 loaded first');
                 assert.equal(await page.evaluate(() => Lampa.Storage.field('screensaver_type')), 'aerial', 'Keep saved choice');
-                assert.equal(await page.evaluate(() => window.lampacScreensaver.localUrl), local, 'Use server URL, not file://');
+                assert.deepEqual(await page.evaluate(() => window.lampacScreensaver.localUrls), footage.map(file => base + '/screensaver/' + file), 'Use server URLs, not file://');
                 await page.evaluate(() => {
                     if (!Lampa.Screensaver.html) Lampa.Screensaver.init();
                     Lampa.Screensaver.enable();
-                    Lampa.Screensaver.show('lampac_local');
+                    Lampa.Screensaver.show('aerial');
+                });
+                await page.waitForFunction(() => document.querySelector('.lampac-aerial[data-mode="aerial"] > video')?.currentTime > 1.2, null, { timeout: 55000 });
+                const panorama = await page.evaluate(() => {
+                    const video = document.querySelector('.lampac-aerial > video');
+                    return { url: video.currentSrc, duration: video.duration, muted: video.muted, inline: video.hasAttribute('playsinline'),
+                        id: Lampa.Screensaver.screensaver.item.id, name: document.querySelector('.lampac-aerial-name').textContent };
+                });
+                assert.ok(panorama.duration > 30, 'Use a real long Aerial, not a short local sample');
+                assert.equal(new URL(panorama.url).origin, base, 'Native/file clients stream through the script server too');
+                assert.match(new URL(panorama.url).pathname, /^\/screensaver\/aerial\/[0-9A-Fa-f-]+\/(?:1080|4k)\.mov$/);
+                assert.ok(panorama.muted && panorama.inline && panorama.name);
+                assert.equal(await page.locator('.lampac-idle').count(), 0, 'Local short clips are not the primary saver');
+                await page.evaluate(() => { const video = document.querySelector('.lampac-aerial > video'); video.currentTime = video.duration - 0.2; });
+                await page.waitForFunction(id => Lampa.Screensaver.screensaver.item.id !== id && document.querySelector('.lampac-aerial > video')?.currentTime > 0.2, panorama.id, { timeout: 40000 });
+                await page.keyboard.press('ArrowRight');
+                await page.waitForFunction(() => !document.querySelector('.lampac-aerial'));
+                console.log('PASS:', name, 'long Aerial playback through local origin, complete-end next landmark and remote-key exit; duration', panorama.duration);
+                await page.evaluate(() => {
+                    if (!Lampa.Screensaver.html) Lampa.Screensaver.init();
+                    Lampa.Screensaver.enable();
+                    Lampa.Screensaver.show('lampac_offline');
                 });
                 await page.waitForFunction(() => document.querySelector('.lampac-idle video')?.currentTime > 1.2);
                 assert.equal(await page.locator('.screensaver__preload').count(), 0);
@@ -84,6 +118,14 @@ async function main() {
                     return { muted: video.muted, inline: video.hasAttribute('playsinline'), error: video.error?.code };
                 });
                 assert.deepEqual(first, { muted: true, inline: true, error: undefined });
+                const seen = new Set([await page.locator('.lampac-idle').getAttribute('data-footage')]);
+                for (let i = 0; i < 2; i++) {
+                    const old = await page.locator('.lampac-idle').getAttribute('data-footage');
+                    await page.evaluate(() => { const video = document.querySelector('.lampac-idle video'); video.currentTime = video.duration - 0.15; });
+                    await page.waitForFunction(old => document.querySelector('.lampac-idle')?.getAttribute('data-footage') !== old && document.querySelector('.lampac-idle video')?.currentTime > 0.2, old);
+                    seen.add(await page.locator('.lampac-idle').getAttribute('data-footage'));
+                }
+                assert.equal(seen.size, 3, 'Rotate through all three different real footage clips');
                 await page.keyboard.press('ArrowRight');
                 await page.waitForFunction(() => !document.querySelector('.lampac-idle'));
                 assert.equal(await page.evaluate(() => window.__idleInstance.closed), true, 'Release local timer/video on remote key');
@@ -107,14 +149,16 @@ async function main() {
                 await stop(page);
                 assert.equal(await page.evaluate(() => window.__releasedIdleClocks), 1, 'Release remote clock subscription on fallback');
 
-                // A blocked Aerial JSON/video must not leave the upstream spinner.
-                await page.evaluate(() => { Lampa.Storage.set('screensaver_aerial_items', []); Lampa.Screensaver.show('aerial'); });
+                // Three blocked Aerial streams must not leave an indefinite spinner.
+                failAerial = true;
+                await page.evaluate(() => Lampa.Screensaver.show('aerial'));
                 await page.waitForFunction(() => document.querySelector('.lampac-idle video')?.currentTime > 0.5, null, { timeout: 13000 });
                 assert.equal(await page.locator('.screensaver__preload').count(), 0);
                 await stop(page);
                 await page.evaluate(() => Lampa.Screensaver.show('aerial'));
-                await page.waitForFunction(() => !!document.querySelector('.lampac-idle'), null, { timeout: 2000 });
+                await page.waitForFunction(() => !!document.querySelector('.lampac-idle'), null, { timeout: 13000 });
                 await stop(page);
+                failAerial = false;
 
                 // Complete LAN video loss/blocked autoplay still has an idle display.
                 await page.evaluate(() => {
@@ -125,27 +169,30 @@ async function main() {
                 await page.waitForFunction(() => document.querySelector('.lampac-idle')?.getAttribute('data-mode') === 'background');
                 await stop(page);
                 await page.evaluate(() => { HTMLMediaElement.prototype.play = window.__savedIdlePlay; });
-                await page.route('**/screensaver/idle-v1.mp4', route => route.abort());
+                await page.route('**/screensaver/*-v1.mp4', route => route.abort());
                 await page.evaluate(() => Lampa.Screensaver.show('lampac_local'));
                 await page.waitForFunction(() => document.querySelector('.lampac-idle')?.getAttribute('data-mode') === 'background');
                 assert.equal(await page.locator('.screensaver__preload, .lampac-idle video').count(), 0);
                 assert.match(await page.locator('.lampac-idle-time').innerText(), /^\d\d:\d\d$/);
+                assert.match(await page.locator('.lampac-idle').evaluate(el => el.style.backgroundImage), /footage-poster-v1\.jpg/);
+                assert.ok(!(await page.locator('.lampac-idle').evaluate(el => getComputedStyle(el).backgroundImage)).includes('gradient'), 'Offline fallback is a nature frame, not a gradient');
                 await page.evaluate(() => { const idle = Lampa.Screensaver.screensaver; idle.started -= 31000; idle.update(); });
                 assert.equal(await page.locator('.lampac-idle-clock').evaluate(el => el.style.left), '60%');
                 await stop(page);
 
                 // Exercise the actual idle timer rather than only show().
                 await page.evaluate(() => {
-                    Lampa.Storage.set('screensaver_type', 'lampac_local');
+                    Lampa.Storage.set('screensaver_type', 'aerial');
                     Lampa.Storage.set('screensaver', true);
                     Lampa.Storage.set('screensaver_time', 0.01);
                     Lampa.Screensaver.enable();
                 });
-                await page.waitForFunction(() => Lampa.Screensaver.worked && !!document.querySelector('.lampac-idle'));
+                await page.waitForFunction(() => Lampa.Screensaver.worked && !!document.querySelector('.lampac-aerial'));
                 await page.evaluate(() => Lampa.Screensaver.disable());
                 await stop(page);
-                assert.ok(requests.includes(local), 'Actually request local media');
-                console.log('PASS:', name, 'local playback, idle timer, remote exit, CUB/Aerial failures, offline clock, cleanup');
+                assert.ok(footage.every(file => requests.some(url => url.includes('/' + file))), 'Actually request all local footage');
+                if (!process.env.LAMPAC_SCREENSAVER_OLD_SOURCE) assert.ok(!requests.includes(local), 'Never use the retired gradient video');
+                console.log('PASS:', name, 'three-footage rotation, idle timer, remote exit, CUB/Aerial failures, offline nature frame, cleanup');
             } finally { await context.close(); }
         }
         if (process.env.LAMPAC_SCREENSAVER_FULL) await fullStartup(browser);
@@ -168,19 +215,21 @@ async function fullStartup(browser) {
         // Existing startup extensions may perform a one-time reload on first boot.
         await page.waitForTimeout(5000);
         await page.waitForFunction(() => window.appready && window.lampacScreensaver, null, { timeout: 30000 });
-        assert.equal(await page.evaluate(() => Lampa.Storage.field('screensaver_type')), 'lampac_local');
+        assert.equal(await page.evaluate(() => Lampa.Storage.field('screensaver_type')), 'aerial');
+        assert.equal(await page.evaluate(() => window.lampacScreensaver.version), 3);
         await page.evaluate(() => { Lampa.Screensaver.enable(); Lampa.Screensaver.show(); });
-        await page.waitForFunction(() => document.querySelector('.lampac-idle video')?.currentTime > 2);
-        await page.evaluate(() => { const video = document.querySelector('.lampac-idle video'); video.currentTime = video.duration - 0.3; });
-        await page.waitForFunction(() => { const video = document.querySelector('.lampac-idle video'); return video && video.currentTime < 2 && !video.paused; });
+        await page.waitForFunction(() => document.querySelector('.lampac-aerial[data-mode="aerial"] > video')?.currentTime > 2, null, { timeout: 55000 });
+        const first = await page.locator('.lampac-aerial').getAttribute('data-aerial');
+        await page.evaluate(() => { const video = document.querySelector('.lampac-aerial > video'); video.currentTime = video.duration - 0.3; });
+        await page.waitForFunction(first => document.querySelector('.lampac-aerial')?.getAttribute('data-aerial') !== first && document.querySelector('.lampac-aerial > video')?.currentTime > 0.2, first, { timeout: 40000 });
         await page.keyboard.press('ArrowRight');
-        await page.waitForFunction(() => !document.querySelector('.lampac-idle'));
-        console.log('PASS: full application startup, automatic plugin/default, local video loop and keyboard exit');
+        await page.waitForFunction(() => !document.querySelector('.lampac-aerial'));
+        console.log('PASS: full application startup, Aerial default, next long panorama and keyboard exit');
     } finally { await context.close(); }
 }
 
 async function stop(page) {
     await page.evaluate(() => Lampa.Screensaver.stopSlideshow());
-    await page.waitForFunction(() => !document.querySelector('.lampac-idle, .lampac-idle-guard'));
+    await page.waitForFunction(() => !document.querySelector('.lampac-idle, .lampac-idle-guard, .lampac-aerial'));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

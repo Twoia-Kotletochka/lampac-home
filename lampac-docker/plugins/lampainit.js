@@ -8,6 +8,7 @@
   window.lampa_settings = window.lampa_settings || {};
   window.lampa_settings.torrents_use = true;    // Показывать кнопку торрентов
   window.lampa_settings.demo = false;           // demo off
+  window.lampa_settings.shots = false;          // Главные previews, не заставка бездействия
   window.lampa_settings.read_only = false;      // Режим только для чтения, без кнопок онлайн и расширений
   window.lampa_settings.socket_use = true;      // cub - Использовать сокеты для синхронизации данных
   window.lampa_settings.socket_url = undefined; // cub - Адрес сокета, по умолчанию лампа берет адреса из манифеста
@@ -49,17 +50,44 @@
     if (typeof Lampa !== 'undefined') {
       clearInterval(timer);
 
-      // Remove the retired (404) extension before loading plugins from the
-      // device's saved list. Covers old iPad/TV profiles as well as new installs.
+      // Keep the web bootstrap aligned with on.js for old device profiles too.
       try {
-        var retiredAnime = 'ipavlin98.github.io/lmp-plugins/anime-skip.js';
+        var BLACK = [
+          'season-fix.js', 'Shikimori.js', 'ipavlin98.github.io/lmp-plugins/anime-skip.js',
+          'nb557.github.io/plugins/rating.js', 'tvigl.github.io/plugins/rutube.js',
+          'bylampa.github.io/cardify.js', 'bylampa.github.io/seas_and_eps.js',
+          'plugin.rootu.top/tv.js', 'cub.red/plugin/iptv',
+          'lampame.github.io/td/td.js', 'lampame.github.io/main/td/td.js',
+          '/screensaver/plugin.js?v=20261214-1', '/screensaver/plugin.js?v=footage-2'
+        ];
+        function retired(plugin) {
+          var u = String(plugin && plugin.url ? plugin.url : plugin);
+          return BLACK.some(function (b) { return u.indexOf(b) !== -1; });
+        }
         var savedPlugins = Lampa.Storage.get('plugins', []);
         if (Array.isArray(savedPlugins)) Lampa.Storage.set('plugins', savedPlugins.filter(function (plugin) {
-          return String(plugin && plugin.url || plugin).indexOf(retiredAnime) === -1;
+          return !retired(plugin);
         }));
-        if (Lampa.Plugins && Lampa.Plugins.get && Lampa.Plugins.remove) Lampa.Plugins.get().forEach(function (plugin) {
-          if (String(plugin && plugin.url || plugin).indexOf(retiredAnime) !== -1) Lampa.Plugins.remove(plugin);
+        if (Lampa.Plugins && Lampa.Plugins.get && Lampa.Plugins.remove) Lampa.Plugins.get().slice().forEach(function (plugin) {
+          if (retired(plugin)) Lampa.Plugins.remove(plugin);
         });
+      } catch (e) {}
+
+      try {
+        if (Lampa.Utils && Lampa.Utils.putScriptAsync && !Lampa.Utils.__noshots) {
+          var originalPutScriptAsync = Lampa.Utils.putScriptAsync;
+          Lampa.Utils.putScriptAsync = function (urls, ok, err) {
+            if (Array.isArray(urls)) urls = urls.filter(function (u) { return String(u).indexOf('/plugin/shots') === -1; });
+            return originalPutScriptAsync.call(this, urls, ok, err);
+          };
+          Lampa.Utils.__noshots = true;
+        }
+        if (!document.getElementById('__noshots_css')) {
+          var st = document.createElement('style');
+          st.id = '__noshots_css';
+          st.textContent = '.shots-line-title,.shots-slides,.shots-view-button{display:none !important}';
+          (document.head || document.body || document.documentElement).appendChild(st);
+        }
       } catch (e) {}
 	  
       if (lampainit_invc)
@@ -101,7 +129,6 @@
       Lampa.Storage.set('source', 'cub');
       Lampa.Storage.set('video_quality_default', '2160');
       Lampa.Storage.set('full_btn_priority', '{full_btn_priority_hash}');
-      Lampa.Storage.set('proxy_tmdb', '{country}' == 'RU');
       Lampa.Storage.set('poster_size', 'w300');
     }
 
@@ -111,6 +138,16 @@
     Lampa.Storage.set('jackett_url', '{jachost}');
     Lampa.Storage.set('jackett_key', '1');
     Lampa.Storage.set('parser_torrent_type', 'jackett');
+    Lampa.Storage.set('proxy_tmdb', true);
+    Lampa.Storage.set('shots', false);
+
+    // Same local IPTV as on.js; shared guard avoids loading twice if both run.
+    try {
+      if (!window.__lampac_uatv_loaded) {
+        window.__lampac_uatv_loaded = true;
+        Lampa.Utils.putScriptAsync(['{localhost}/uatv.js'], function () {}, function () { window.__lampac_uatv_loaded = false; });
+      }
+    } catch (e) { window.__lampac_uatv_loaded = false; }
 
     var plugins = Lampa.Plugins.get();
 

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "encoding": {
+    "video": "H.264 Constrained Baseline 3.1", "width": 1280, "height": 720,
+    "fps": 24, "pixel_format": "yuv420p", "audio": false, "container": "MP4 faststart",
+    "ffmpeg_options": "-threads 2 -filter_threads 2 -an -vf scale=1280:720,fps=24 -c:v libx264 -threads 2 -preset fast -crf 25 -profile:v baseline -level:v 3.1 -pix_fmt yuv420p -movflags +faststart -map_metadata -1"
+  },
+  "assets": [
+    {
+      "file": "clouds-v1.mp4", "title": "Cloud time lapse", "author": "All4sounds",
+      "source_page": "https://commons.wikimedia.org/wiki/File:All4sounds_-_Cloud_Time_lapse.webm",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/cd/All4sounds_-_Cloud_Time_lapse.webm",
+      "original_source": "https://archive.org/details/20170426MP4",
+      "source_sha256": "39a6fb52120510afdb41cc93289f4aae6b7a0c82da6c68795216cb691ee803ef",
+      "sha256": "604a897b058f17905cbe8faf5a120a5e92ba461a0dd0cf2bc37f8b30e1bb2aa3",
+      "bytes": 2508819, "start_seconds": 4, "duration_seconds": 16
+    },
+    {
+      "file": "river-v1.mp4", "title": "Riverbed seen through water", "author": "Taurus Media Technik",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Video_Codec_Test_riverbed_1080p25.y4m.webm",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/b/b6/Video_Codec_Test_riverbed_1080p25.y4m.webm",
+      "original_source": "https://media.xiph.org/video/derf/y4m/ReadMe_1080p.txt",
+      "source_sha256": "a4489b90e980442a2df3bbb1f06dd419259421cd30f742d38cabc968ed1982d3",
+      "sha256": "3dae2e513403ecefe5db0aff3a9f210a99b94d17e57004e5756c016c7d8e7831",
+      "bytes": 3680371, "start_seconds": 0, "duration_seconds": 9,
+      "encoding_override": "-crf 29 -maxrate 3M -bufsize 6M"
+    },
+    {
+      "file": "sunflower-v1.mp4", "title": "Sunflower and bee", "author": "Taurus Media Technik",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Video_Codec_Test_sunflower_1080p25.y4m.webm",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/2/2b/Video_Codec_Test_sunflower_1080p25.y4m.webm",
+      "original_source": "https://media.xiph.org/video/derf/y4m/ReadMe_1080p.txt",
+      "source_sha256": "e4848a0eec59fe29e287192596d186c1d2691f70aa2230b94f19c9faebf2f1eb",
+      "sha256": "25aee988306123d04046c87546f49b5cec13411b5aca30b5926507bd0b0883ac",
+      "bytes": 3806471, "start_seconds": 0, "duration_seconds": 16
+    },
+    {
+      "file": "footage-poster-v1.jpg", "derived_from": "clouds-v1.mp4", "author": "All4sounds",
+      "frame_seconds": 3, "ffmpeg_options": "-ss 3 -frames:v 1 -q:v 4 -update 1",
+      "sha256": "3ed25566408d8258f339258e301689bbed1b4d8fb63800c0e4719b36eee732d1", "bytes": 29565
+    }
+  ]
+}

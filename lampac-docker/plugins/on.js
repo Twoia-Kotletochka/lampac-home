@@ -57,7 +57,9 @@
                 'season-fix.js', 'Shikimori.js', 'ipavlin98.github.io/lmp-plugins/anime-skip.js',
                 'nb557.github.io/plugins/rating.js', 'tvigl.github.io/plugins/rutube.js',
                 'bylampa.github.io/cardify.js', 'bylampa.github.io/seas_and_eps.js',
-                'plugin.rootu.top/tv.js', 'cub.red/plugin/iptv'
+                'plugin.rootu.top/tv.js', 'cub.red/plugin/iptv',
+                'lampame.github.io/td/td.js', 'lampame.github.io/main/td/td.js',
+                '/screensaver/plugin.js?v=20261214-1', '/screensaver/plugin.js?v=footage-2'
             ];
             var plist = Lampa.Storage.get('plugins', '[]');
             if (Array.isArray(plist)) {
@@ -69,6 +71,12 @@
                     Lampa.Storage.set('plugins', clean);
                     need_reload = true;
                 }
+            }
+            if (Lampa.Plugins && Lampa.Plugins.get && Lampa.Plugins.remove) {
+                Lampa.Plugins.get().slice().forEach(function (plugin) {
+                    var u = String(plugin && plugin.url ? plugin.url : plugin);
+                    if (BLACK.some(function (b) { return u.indexOf(b) !== -1; })) Lampa.Plugins.remove(plugin);
+                });
             }
         }
 
@@ -93,7 +101,12 @@
     } catch (e) {}
 
     // украинский IPTV (свой плагин с сервера, каналы встроены)
-    try { Lampa.Utils.putScriptAsync([LHOST + '/uatv.js'], function () {}); } catch (e) {}
+    try {
+        if (!window.__lampac_uatv_loaded) {
+            window.__lampac_uatv_loaded = true;
+            Lampa.Utils.putScriptAsync([LHOST + '/uatv.js'], function () {}, function () { window.__lampac_uatv_loaded = false; });
+        }
+    } catch (e) { window.__lampac_uatv_loaded = false; }
 
     Lampa.Utils.putScriptAsync([{plugins}], function() {});
 })();

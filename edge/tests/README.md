@@ -1,13 +1,63 @@
 # Проверка действий с торрентом
 
+## Bootstrap, меню и обновление IPTV
+
+`node edge/tests/install.test.cjs` проверяет синтаксис установщика и shell-примеров
+в README/BACKUP, создание IPTV-заглушки до старта контейнера, сохранение прежнего
+списка и пустое меню без токенов. Docker/установка/сеть не запускаются.
+
+`node edge/tests/bootstrap.test.cjs` проверяет свежие/старые web и native профили:
+мёртвые плагины, одинаковые TMDB proxy/previews/IPTV и защиту от двойной загрузки.
+`node edge/tests/dlna-menu.test.cjs` проверяет первое место DLNA при сохранённой
+сортировке, поздних плагинах, file:// и старых TV без MutationObserver.
+`node edge/tests/uatv-refresh.test.cjs` использует только фикстурный HTTP-сервер:
+ошибки/HTML/пустые списки не повреждают рабочий UATV, валидное обновление атомарно.
+`bash edge/tests/playback-report.test.sh` собирает NET10 harness без host SDK;
+требуются Docker, curl и unzip. Проверяются JSON/лимиты/socket peer/защита логов.
+
+## Онлайн: повторное открытие и сетевые ошибки
+
+Для `online-reopen.integration.cjs` обязательны `LAMPAC_ONLINE_CARD` и
+`LAMPAC_ONLINE_EPISODE` — собственная карточка и точное видимое название серии.
+История просмотра владельца не используется как тест по умолчанию.
+
+`node edge/tests/browser-hls.test.cjs` проверяет SRI полного HLS.js 1.7.5,
+очередь/отмену запуска, fallback, поздние ответы, выбор конструктора и изоляцию
+TV/file/Safari/старого Chrome. Vendor и лицензия лежат локально в browser-playback.
+`node edge/tests/hls-audio.integration.cjs` создаёт H.264/AAC-LC stereo только
+в одноразовом `lampac-metadata-check`: сравнивает фактический PCM старой и новой
+библиотеки до/после разрыва PTS, seek/replay и очистку ресурсов в отдельном CDP
+контексте на 19222. Нужен Node-пакет `ws`. Выход заглушён после измерителя;
+пользовательские профили/файлы не используются.
+
+`node edge/tests/online-recovery.test.cjs` проверяет ограничение повторов,
+сохранение позиции, отмену после закрытия/смены серии, очистку только после
+продолжения видео и изоляцию DLNA/торрентов/TV/штатных резервных обработчиков.
+
+`PLAYWRIGHT_MODULE=/path/to/playwright-core node edge/tests/online-reopen.integration.cjs`
+проверяет настоящий Kodik в Chromium/CDP на 19222 с Edge-профилем. После seek
+серия открывается повторно; блокировка TS доводит HLS до фатальной ошибки,
+затем проверяется автоматическое продолжение. Прямые CDN-запросы браузера
+запрещены. Сеансы/история создаются только в одноразовом профиле.
+`LAMPAC_ONLINE_PLUGIN_FILE` подменяет JS до развёртывания,
+`LAMPAC_TEST_LAN`, `LAMPAC_ONLINE_CARD`, `LAMPAC_ONLINE_EPISODE` задают стенд/серию.
+Эмуляция Chromium не заменяет физический Windows Edge.
+Проверяется фактический выбор HLS.js 1.7.5 перед запуском потока.
+
 ## Заставка бездействия
+
+`node edge/tests/screensaver.test.cjs` проверяет миграцию только наших старых
+типов (в том числе cached v1/v2), сохранение явного выбора и неизменность
+включения, пользовательских таймеров, настроек плеера и истории.
 
 `PLAYWRIGHT_MODULE=/path/to/playwright-core node edge/tests/screensaver.integration.cjs`
 использует одноразовый Chromium/CDP на 19222 с политикой автозапуска
-`--autoplay-policy=user-gesture-required`. Проверяет фактическое воспроизведение
-локального H.264, запуск по таймеру, выход по кнопке пульта, CUB/Aerial при
-недоступности внешнего интернета и фон/часы при недоступности даже локального
-MP4. Проверяется адрес сервера при `file://`, а не ошибочный адрес приложения.
+`--autoplay-policy=user-gesture-required`. Проверяет длинные Aerial через
+локальный proxy, переход после реального ended (seek к концу), резервные
+H.264-футажи, запуск по таймеру, выход с пульта и кадр/часы при отказе всех MP4.
+Внешние браузерные запросы блокируются; Apple получает только сервер Lampac.
+Проверяется адрес сервера при
+`file://`, а не ошибочный адрес приложения.
 Профили Edge/iPad/Android TV/webOS/Tizen выполняются в Chromium и не заменяют
 физический Safari/телевизор. Тест использует настоящие классы/шаблоны Lampa,
 но не запускает каталог и остальные плагины. `LAMPAC_SCREENSAVER_SOURCE=1`
@@ -16,7 +66,17 @@ MP4. Проверяется адрес сервера при `file://`, а не 
 После обновления отдельно проверяются обычный запуск Lampa и наличие нового
 плагина в `/lampainit.js` и `/on.js`; эти ответы не должны сохраняться в Staticache.
 `LAMPAC_SCREENSAVER_FULL=1` добавляет запуск полноценного приложения без подмен,
-автоматическое подключение плагина, зацикливание ролика и выход клавишей.
+автоматическое подключение плагина, следующий отличный ролик и выход клавишей.
+`LAMPAC_SCREENSAVER_OLD_SOURCE=/path/to/old-v1-plugin.js` — необязательная
+регрессия загрузки старого плагина перед v3.
+`node edge/tests/screensaver-aerial.test.cjs` проверяет полную длительность,
+shuffle, 4K→1080 того же ролика, ограниченные ошибки и отмену поздних callback.
+`aerial-webkit.integration.cjs` с `LAMPAC_WEBKIT_WS` и `PLAYWRIGHT_MODULE`
+проверяет настоящее видео в Linux WebKit с iPad-профилем (не физический iPadOS).
+`aerial-proxy.integration.cjs` проверяет настоящий TLS/HEAD/Range/If-Range/416
+и валидацию fixed-catalog endpoint; задайте `LAMPAC_TEST_LAN` (default19118).
+Лицензии CC0/авторы/контрольные суммы **только локального резерва**:
+`lampac-docker/screensaver/footage-provenance.json`.
 
 ## Длительность выбранных дорожек
 
@@ -35,6 +95,33 @@ MKV/WebM текущей DLNA-библиотеки без изменения фа
 проверить новый обработчик на отдельном экземпляре с библиотекой read-only.
 
 ## Контрольные отметки и GPU
+
+`node edge/tests/player-info.test.cjs` проверяет недоступные оценки скорости,
+прогресс после recoverable DLNA cancel/stall, защиту fatal/новых ошибок,
+seek-baseline, старые сессии и cleanup. `player-info.integration.cjs` требует
+`LAMPAC_DLNA_FILE` и проверяет настоящую Lampa в Chromium/CDP или WebKit
+(`LAMPAC_WEBKIT_WS`), видимость ошибок и ограничение длинного заголовка.
+`LAMPAC_PLAYER_OBSERVE_SECONDS=130` добавляет длительное наблюдение кадров
+и fatal-событий. Это не измерение аппаратной задержки динамиков физического iPad.
+
+`dlna-clock.integration.cjs` требует существующий `LAMPAC_DLNA_FILE` (SDR
+HEVC с AC3/EAC3), `LAMPAC_TEST_LAN` и `LAMPAC_TEST_CONTAINER`. По умолчанию
+использует одноразовый clock-check на 19119. `LAMPAC_CLOCK_POINTS=300,600`
+задаёт две контрольные точки. Проверяются SPS против подтверждённого source FPS,
+отсутствие colliding timestamps, точное число исходных кадров, соседние A/V-пакеты,
+сопоставление восьми уменьшенных кадров и FFT-корреляция существующего звука
+после AAC (допуск 2 ms). Никакого нового аудио или копий библиотеки не создаётся.
+Статичные/неоднозначные картинки и тишина отвергаются, а не выдаются за sync PASS.
+
+`node edge/tests/dlna-safari.test.cjs` проверяет только Apple-touch DLNA:
+inline до первого play, немедленную паузу/тишину при drag, одну абсолютную
+перемотку при отпускании, готовность целевого кадра, исходную паузу/mute,
+устаревшие callback/Promise, отмену/выход/таймаут и HTML fullscreen.
+`dlna-safari.integration.cjs` требует `LAMPAC_DLNA_FILE`, `PLAYWRIGHT_MODULE`.
+С `LAMPAC_WEBKIT_WS` подключается настоящий одноразовый WebKit engine;
+без него — Chromium/CDP. Проверяются реальные HLS-сегменты, искусственная
+сетевая задержка, drag мышью, настоящий touch tap, пауза и стабильный layout
+при viewport 1194×780/740. Это не физический Safari toolbar на iPadOS.
 
 `node edge/tests/dlna-resume.test.cjs` проверяет сохранение DLNA при паузе,
 pagehide и скрытии вкладки, ограничение частоты записи, защиту незавершённого

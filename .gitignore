@@ -2,6 +2,8 @@
 lampac-docker/config/passwd
 lampac-docker/database/
 lampac-docker/uatv-refresh.log
+lampac-docker/plugins/uatv.js
+lampac-docker/plugins/.uatv-*.tmp
 storage/
 /cache/
 /data/
@@ -9,6 +11,8 @@ storage/
 *.bak
 *.tar
 *.tar.gz
+*.tgz
+*.tar.zst
 *.zip
 lampac-image.tar
 lampac-image.tar.gz
@@ -47,6 +51,8 @@ edge/hash*.txt
 lampac-docker/config/passwd*
 !lampac-docker/config/passwd.example
 *.pem
+# Public Apple CA certificate, fingerprint-pinned by AerialProxy; not a private key.
+!lampac-docker/modules/TorrentActions/apple-root-ca.pem
 *.key
 *.p12
 *.pfx

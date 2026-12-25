@@ -1,4 +1,4 @@
 {
   "enable": true,
-  "tree": ["ModInit.cs"]
+  "tree": ["ModInit.cs", "AerialProxy.cs"]
 }

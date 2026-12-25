@@ -40,8 +40,8 @@ services:
       - ./lampac-docker/config/passwd:/lampac/passwd
       - ./lampac-docker/config/init.conf:/lampac/init.conf
       - ./lampac-docker/plugins/unlock.js:/lampac/wwwroot/unlock.js
-      # свой плагин украинского IPTV (каналы встроены)
-      - ./lampac-docker/plugins/uatv.js:/lampac/wwwroot/uatv.js
+      # Generated IPTV is local/ignored; a directory mount sees atomic updates.
+      - ./lampac-docker/plugins:/lampac/home-plugins:ro
       # правленый lampainit.js: настройка парсера при каждом запуске (нативная сборка)
       - ./lampac-docker/plugins/lampainit.js:/lampac/module/LampaWeb/plugins/lampainit.js
       # правленый on.js: inline-разблокировка демо-режима + парсер (магазинная сборка)
@@ -49,6 +49,7 @@ services:
       # One torrent menu for both the domain and the local web interface.
       - ./edge/static/ts.js:/lampac/wwwroot/torrent-actions.js:ro
       - ./lampac-docker/screensaver:/lampac/wwwroot/screensaver:ro
+      - ./lampac-docker/browser-playback:/lampac/wwwroot/browser-playback:ro
       - ./lampac-docker/modules/TorrentActions:/lampac/module/TorrentActions:ro
       - ./lampac-docker/plugins/dlna-library.js:/lampac/module/DLNA/plugin.js:ro
       - ./lampac-docker/modules/DlnaLibrary/MovieFrames.cs:/lampac/module/DLNA/Services/MovieFrames.cs:ro

@@ -1,27 +1,39 @@
-import re, json
-
+import argparse
+import json
 import os
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins", "uatv.js")
+from pathlib import Path
+import re
+import stat
+import tempfile
+from urllib.parse import urlsplit
 
 AD_RE = re.compile(r'iptv\.org\.ua|tva\.in\.ua|tva\.org\.ua|mater\.com|fas-tv|ревиз|reviz|💰|👍|\*in-ua|\*org\*ua', re.I)
 
 def parse(path, drop_radio=False, drop_ads=False):
-    try:
-        text = open(path, encoding="utf-8", errors="ignore").read().replace("\r", "")
-    except Exception:
-        return []
+    text = Path(path).read_text(encoding="utf-8-sig").replace("\r", "")
+    if not re.match(r"#EXTM3U(?:\s|$)", text.lstrip()):
+        raise ValueError(f"{path}: expected a nonempty EXT M3U playlist")
     lines = text.split("\n")
     out, cur = [], None
     for line in lines:
         line = line.strip()
         if line.startswith("#EXTINF"):
+            if cur is not None or "," not in line or not re.match(r"#EXTINF:[+-]?\d+(?:\.\d+)?(?:\s|,)", line):
+                raise ValueError(f"{path}: incomplete channel entry")
             name = line[line.rfind(",") + 1:].strip()
+            if not name:
+                raise ValueError(f"{path}: empty channel title")
             m = re.search(r'tvg-logo="([^"]*)"', line)
             logo = m.group(1) if m else ""
             g = re.search(r'group-title="([^"]*)"', line)
             group = g.group(1) if g else ""
             cur = {"title": name, "img": logo, "group": group}
-        elif line and not line.startswith("#") and cur:
+        elif line and not line.startswith("#"):
+            if cur is None:
+                raise ValueError(f"{path}: stream URL without channel metadata")
+            parsed = urlsplit(line)
+            if parsed.scheme.lower() not in {"http", "https", "rtmp", "rtmps", "rtsp", "rtp", "udp"} or not parsed.netloc or re.search(r"\s", line):
+                raise ValueError(f"{path}: invalid stream URL")
             cur["url"] = line
             bad = False
             if drop_ads and (AD_RE.search(cur["title"]) or AD_RE.search(cur.get("group", ""))):
@@ -31,6 +43,8 @@ def parse(path, drop_radio=False, drop_ads=False):
             if cur["title"] and not bad:
                 out.append(cur)
             cur = None
+    if cur is not None:
+        raise ValueError(f"{path}: final channel has no stream URL")
     # дедуп по title+url
     seen, uniq = set(), []
     for c in out:
@@ -40,18 +54,11 @@ def parse(path, drop_radio=False, drop_ads=False):
         seen.add(k)
         uniq.append(c)
     uniq.sort(key=lambda c: c["title"].lower())
+    if not uniq:
+        raise ValueError(f"{path}: no usable channels; keeping the previous plugin")
     return uniq
 
-list1 = parse("/tmp/ua.m3u")                                   # iptv-org (чистый)
-list2 = parse("/tmp/big.m3u", drop_radio=True, drop_ads=True)  # агрегатор (фильтр рекламы/радио)
-
-LISTS = [
-    {"name": "Украïна ТВ", "channels": list1},
-    {"name": "Украïна ТВ+", "channels": list2},
-]
-data_js = json.dumps(LISTS, ensure_ascii=False)
-
-plugin = r'''(function () {
+PLUGIN = r'''(function () {
     'use strict';
 
     var LISTS = __LISTS__;
@@ -106,6 +113,37 @@ plugin = r'''(function () {
 })();
 '''
 
-plugin = plugin.replace("__LISTS__", data_js)
-open(OUT, "w", encoding="utf-8").write(plugin)
-print("list1 (iptv-org):", len(list1), "| list2 (aggregator):", len(list2), "-> size:", len(plugin))
+def main():
+    parser = argparse.ArgumentParser(description="Publish UATV only after validating both playlists")
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--extra-source", required=True)
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "plugins" / "uatv.js")
+    args = parser.parse_args()
+
+    list1 = parse(args.source)
+    list2 = parse(args.extra_source, drop_radio=True, drop_ads=True)
+    lists = [{"name": "Украïна ТВ", "channels": list1}, {"name": "Украïна ТВ+", "channels": list2}]
+    plugin = PLUGIN.replace("__LISTS__", json.dumps(lists, ensure_ascii=False))
+
+    # Same-directory rename is atomic: a reader sees either the complete old
+    # plugin or the complete new one, never a truncated JavaScript response.
+    output = args.output
+    mode = stat.S_IMODE(output.stat().st_mode) if output.exists() else 0o644
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, prefix=".uatv-", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(plugin)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(), mode)
+        os.replace(temporary, output)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    print("list1 (iptv-org):", len(list1), "| list2 (aggregator):", len(list2), "-> size:", len(plugin))
+
+
+if __name__ == "__main__":
+    main()

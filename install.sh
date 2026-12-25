@@ -17,7 +17,8 @@ docker compose version >/dev/null 2>&1 || { echo "!! Нужен Docker Compose v
 # only the :latest tag, use LAMPAC_IMAGE=ghcr.io/lampac-nextgen/lampac ./install.sh.
 mkdir -p lampac-docker/config
 
-# 1. Docker-образ: из архива (самодостаточно) или из реестра ghcr.io
+# 1. Docker-образы из архива или реестра. Для первого запуска приложения
+# всё равно нужны интернет либо отдельно сохранённые Lampa Web/TorrServer.
 if [ -f lampac-image.tar ]; then
   echo "-> Загружаю Docker-образ из архива..."
   docker load -i lampac-image.tar
@@ -43,6 +44,12 @@ fi
 
 # 3. Каталоги данных
 mkdir -p cache data/ts data/dlna lampac-docker/database
+
+# Generated IPTV URLs may contain expiring provider tokens. Keep them out of
+# Git and use a harmless local placeholder until the first successful refresh.
+if [ ! -s lampac-docker/plugins/uatv.js ]; then
+  cp lampac-docker/plugins/uatv.example.js lampac-docker/plugins/uatv.js
+fi
 
 # The running image writes as UID/GID 1000. Root-created bind mounts otherwise
 # cause SQLite Error 14 and denied access to TorrServer settings at first boot.
@@ -71,6 +78,18 @@ docker compose up -d
 # credentials unless the operator explicitly runs edge/setup.sh.
 echo "-> Запускаю сервис выгрузки .torrent..."
 docker compose -f edge/docker-compose.yaml up -d torrent-export
+
+# Failure must not prevent local playback or destroy a restored playlist.
+if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  echo "-> Обновляю IPTV из публичных источников..."
+  if bash lampac-docker/refresh_uatv.sh; then
+    echo "-> IPTV обновлено."
+  else
+    echo "!! IPTV не обновилось; прежний список сохранён. См. lampac-docker/uatv-refresh.log." >&2
+  fi
+else
+  echo "-> Для IPTV установите curl и python3, затем запустите bash lampac-docker/refresh_uatv.sh."
+fi
 
 # 5. (опц.) авто-обновление украинского IPTV-плейлиста раз в сутки
 if command -v crontab >/dev/null 2>&1 && [ -f lampac-docker/refresh_uatv.sh ]; then

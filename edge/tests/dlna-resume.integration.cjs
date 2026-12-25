@@ -22,6 +22,9 @@ async function main() {
         });
         async function open() {
             await page.waitForFunction(() => window.appready && window.plugin_lampac_dlna);
+            if (process.env.LAMPAC_HLS_VERSION) {
+                await page.waitForFunction(() => window.lampacBrowserHls?.status().state === 'ready');
+            }
             await page.locator('.welcome').waitFor({ state: 'hidden' });
             await page.evaluate(() => Lampa.Activity.push({ url: '', title: 'DLNA', component: 'lampac_dnla', page: 1 }));
             for (const part of sample.split('/')) {
@@ -30,6 +33,10 @@ async function main() {
             }
             await page.getByText('Смотреть в браузере', { exact: true }).click();
             await page.waitForFunction(() => Lampa.PlayerVideo.video()?.currentTime > 1 && Lampa.PlayerVideo.video()?.readyState >= 3);
+            if (process.env.LAMPAC_HLS_VERSION) {
+                assert.equal(await page.evaluate(() => window.Hls.version), process.env.LAMPAC_HLS_VERSION,
+                    'A late stock loader is replaced immediately before playback, not before page startup');
+            }
         }
         async function seek(seconds) {
             await page.evaluate(seconds => Lampa.PlayerVideo.to(seconds), seconds);

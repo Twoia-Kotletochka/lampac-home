@@ -21,7 +21,7 @@ namespace GStreamer;
 // at keyframes; -ss/-t streamcopy alone repeats frames from the previous GOP.
 public class DlnaBrowserController : Controller
 {
-    sealed record Source(string Relative, long Length, DateTime Stamp, double[] Cuts, bool CopyVideo, bool CopyAudio, bool Hardware, bool Hdr);
+    sealed record Source(string Relative, long Length, DateTime Stamp, double[] Cuts, bool CopyVideo, bool CopyAudio, bool Hardware, bool Hdr, string FrameRate);
     static readonly MemoryCache sources = new(new MemoryCacheOptions { SizeLimit = 128 });
     static readonly MemoryCache segments = new(new MemoryCacheOptions { SizeLimit = 128L * 1024 * 1024 });
     static readonly SemaphoreSlim preparation = new(2, 2);
@@ -60,7 +60,7 @@ public class DlnaBrowserController : Controller
         try
         {
             var info = new FileInfo(file);
-            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts6:" + HardwareEnabled + ":" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
+            string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("ts7-clock1:" + HardwareEnabled + ":" + path + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks))).ToLowerInvariant();
             if (!sources.TryGetValue(id, out Source source))
             {
                 byte[] json = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file", "-show_entries",
@@ -75,18 +75,24 @@ public class DlnaBrowserController : Controller
                 // The video cue index locates that tail without scanning the movie.
                 double duration = await MediaEnd(file, cues[cues.Length - 1], video, audio, HttpContext.RequestAborted);
                 if (!double.IsFinite(duration) || duration <= 0) return StatusCode(422, "Не удалось определить длительность видео и звука.");
+                string codec = video["codec_name"]?.ToString(), pixel = video["pix_fmt"]?.ToString();
+                bool copyVideo = codec == "h264" && pixel == "yuv420p";
+                // Transcoded segments must be completed before Safari can read
+                // them. Prefer shorter cue-aligned batches for quicker seeks;
+                // leave the cheap H.264 stream-copy path unchanged.
+                double interval = copyVideo ? 6 : 3;
                 var cuts = new List<double> { 0 };
                 foreach (double cue in cues)
-                    if (cue >= cuts[cuts.Count - 1] + 6 && cue < duration - 0.1) cuts.Add(cue);
+                    if (cue >= cuts[cuts.Count - 1] + interval && cue < duration - 0.1) cuts.Add(cue);
                 cuts.Add(duration);
                 if (cuts.Zip(cuts.Skip(1), (a, b) => b - a).Any(length => length > 30))
                     return StatusCode(422, "В видео слишком большой интервал между опорными кадрами для безопасной перемотки.");
-                string codec = video["codec_name"]?.ToString(), pixel = video["pix_fmt"]?.ToString();
                 bool hardware = HardwareEnabled && (codec == "hevc" || codec == "vp9" || codec == "av1") &&
                     (pixel == "yuv420p" || pixel == "yuv420p10le");
                 bool hdr = video["color_transfer"]?.ToString() is "smpte2084" or "arib-std-b67";
+                string frameRate = !copyVideo && codec == "hevc" ? await TryCodecFrameRate(file, HttpContext.RequestAborted) : null;
                 source = new Source(path, info.Length, info.LastWriteTimeUtc, cuts.ToArray(),
-                    codec == "h264" && pixel == "yuv420p", audio["codec_name"]?.ToString() == "aac", hardware, hdr);
+                    copyVideo, audio["codec_name"]?.ToString() == "aac", hardware, hdr, frameRate);
                 sources.Set(id, source, new MemoryCacheEntryOptions().SetSize(1).SetSlidingExpiration(TimeSpan.FromHours(4)));
             }
             int target = (int)Math.Ceiling(source.Cuts.Zip(source.Cuts.Skip(1), (a, b) => b - a).Max());
@@ -149,6 +155,56 @@ public class DlnaBrowserController : Controller
     static double Number(JToken value)
         => double.TryParse(value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) ? number : double.NaN;
 
+    static async Task<string> TryCodecFrameRate(string file, CancellationToken cancel)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        try { return await CodecFrameRate(file, deadline.Token); }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (Newtonsoft.Json.JsonException) { return null; }
+    }
+
+    static async Task<string> CodecFrameRate(string file, CancellationToken cancel)
+    {
+        // Matroska DefaultDuration may round 23.976 fps to 42 ms (23.809 fps).
+        // Read the existing codec timing, then corroborate it with source PTS.
+        byte[] raw = await Run("data/ffmpeg", new[] { "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-i", file,
+            "-map", "0:v:0", "-c:v", "copy", "-frames:v", "1", "-an", "-sn", "-dn", "-f", "hevc", "pipe:1" }, 8 * 1024 * 1024, cancel);
+        string directory = Directory.CreateTempSubdirectory("lampac-codec-rate-").FullName;
+        try
+        {
+            string frame = Path.Combine(directory, "frame.hevc");
+            await System.IO.File.WriteAllBytesAsync(frame, raw, cancel);
+            byte[] json = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file", "-f", "hevc",
+                "-show_entries", "stream=r_frame_rate", "-of", "json", frame }, 65536, cancel);
+            string rate = JObject.Parse(Encoding.UTF8.GetString(json))["streams"]?.FirstOrDefault()?["r_frame_rate"]?.ToString();
+            if (!Regex.IsMatch(rate ?? "", @"\A[1-9][0-9]{0,8}/[1-9][0-9]{0,8}\z")) return null;
+            string[] ratio = rate.Split('/');
+            double period = double.Parse(ratio[1], CultureInfo.InvariantCulture) / double.Parse(ratio[0], CultureInfo.InvariantCulture);
+            // A raw parser can default to 25 fps without SPS timing. Do not
+            // replace real VFR timing or trust that default without evidence.
+            byte[] ptsJson = await Run("data/ffprobe", new[] { "-v", "error", "-protocol_whitelist", "file",
+                "-read_intervals", "%2", "-select_streams", "v:0", "-show_packets", "-show_entries", "packet=pts_time",
+                "-of", "json", file }, 1024 * 1024, cancel);
+            var values = JObject.Parse(Encoding.UTF8.GetString(ptsJson))["packets"]?
+                .Select(packet => Number(packet["pts_time"])).Where(double.IsFinite).Distinct().OrderBy(value => value).ToArray();
+            if (values == null || values.Length < 24) return null;
+            // Reordered B frames near the end of the demux window can be
+            // incomplete; use its first second, not its last packets.
+            var points = values.Where(value => value < values[0] + 1).Take(48).ToArray();
+            if (points.Length < 24) return null;
+            double observed = (points[points.Length - 1] - points[0]) / (points.Length - 1);
+            double tolerance = period * 0.002 + 0.001 / (points.Length - 1);
+            if (Math.Abs(observed - period) > tolerance ||
+                points.Zip(points.Skip(1), (a, b) => b - a).Any(step => Math.Abs(step - period) > 0.001 + period * 0.002))
+                return null;
+            return rate;
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     static async Task<double> MediaEnd(string file, double lastCue, JToken video, JToken audio, CancellationToken cancel)
     {
         if (!double.IsFinite(lastCue) || lastCue < 0) throw new IOException("Invalid final video cue");
@@ -199,7 +255,7 @@ public class DlnaBrowserController : Controller
         var probeArgs = new List<string>(input);
         probeArgs.AddRange(new[] { "-map", "0:v:0", "-frames:v", "1" });
         if (source.CopyVideo) probeArgs.AddRange(new[] { "-c:v", "copy" });
-        else probeArgs.AddRange(new[] { "-fps_mode", "passthrough" });
+        else probeArgs.AddRange(new[] { "-fps_mode", "passthrough", "-enc_time_base:v", "demux" });
         probeArgs.AddRange(new[] { "-f", "framecrc", "pipe:1" });
         string crc = Encoding.UTF8.GetString(await Run("data/ffmpeg", probeArgs, 65536, cancel));
         var timebase = Regex.Match(crc, @"#tb 0: (\d+)/(\d+)");
@@ -225,7 +281,17 @@ public class DlnaBrowserController : Controller
                     "-qp", "21", "-quality", "4", "-async_depth", "4" });
             }
             else if (!source.CopyVideo) args.AddRange(new[] { "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-threads", "2" });
-            if (!source.CopyVideo) args.AddRange(new[] { "-bf", "0", "-fps_mode", "passthrough", "-force_key_frames", Time(from) + "," + Time(until) });
+            if (!source.CopyVideo)
+            {
+                args.AddRange(new[] { "-bf", "0", "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
+                    "-force_key_frames", Time(from) + "," + Time(until) });
+                if (source.FrameRate != null)
+                {
+                    string[] rate = source.FrameRate.Split('/');
+                    string tickRate = (2 * long.Parse(rate[0], CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture) + "/" + rate[1];
+                    args.AddRange(new[] { "-bsf:v", "h264_metadata=tick_rate=" + tickRate });
+                }
+            }
             args.AddRange(new[] { "-c:a", source.CopyAudio ? "copy" : "aac" });
             // Lock AAC encoder frames to one global 1024-sample grid. The
             // reencoded-video path must also discard encoder-delay audio outside
